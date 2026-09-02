@@ -7,8 +7,8 @@ import 'analytics.dart';
 import 'UTM.dart';
 import 'account.dart';
 import 'campaign.dart';
-import 'face_scanner_screen.dart';
-
+import 'three_line_drawer/email_marketing.dart';
+import 'package:bazaar_flow/attendance/face_scanner_screen.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -499,7 +499,17 @@ class _HomePageState extends State<HomePage> {
                 child: ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   children: [
-                    _drawerItem(Icons.mark_email_read_outlined, 'Email Marketing'),
+                    _drawerItem(
+                      Icons.mark_email_read_outlined,
+                      'Email Marketing',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const EmailMarketingView()),
+                        );
+                      },
+                    ),
                     _drawerItem(Icons.chat_bubble_outline, 'WhatsApp Marketing'),
                     _drawerItem(Icons.sms_outlined, 'SMS Marketing'),
                     _drawerItem(Icons.hub_outlined, 'Platforms'),
@@ -662,14 +672,14 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _drawerItem(IconData icon, String title) {
+  Widget _drawerItem(IconData icon, String title, {VoidCallback? onTap}) {
     return ListTile(
       dense: true,
       horizontalTitleGap: 12,
       leading: Icon(icon, color: const Color(0xFF8BA6C8), size: 20),
       title: Text(title, style: const TextStyle(color: Color(0xFFBDD2ED), fontSize: 13, fontWeight: FontWeight.w500)),
       trailing: const Icon(Icons.chevron_right, color: Color(0xFF8BA6C8), size: 16),
-      onTap: () => Navigator.pop(context),
+      onTap: onTap ?? () => Navigator.pop(context),
     );
   }
 }
