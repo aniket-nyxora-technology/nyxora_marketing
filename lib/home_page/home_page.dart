@@ -7,7 +7,19 @@ import 'analytics.dart';
 import 'UTM.dart';
 import 'account.dart';
 import 'campaign.dart';
+import 'three_line_drawer/marketing_users.dart';
 import 'three_line_drawer/email_marketing.dart';
+import 'three_line_drawer/whatsapp_marketing.dart';
+import 'three_line_drawer/sms_marketing.dart';
+import 'three_line_drawer/platforms.dart';
+import 'three_line_drawer/channels.dart';
+import 'three_line_drawer/lead_sources.dart';
+import 'three_line_drawer/campaign_objectives.dart';
+import 'three_line_drawer/campaign_types.dart';
+import 'three_line_drawer/lead_capture.dart';
+import 'three_line_drawer/capture_form_builder.dart';
+import 'three_line_drawer/landing_pages.dart';
+import 'three_line_drawer/log_out_view.dart'; // Import the logout dialog file
 import 'package:bazaar_flow/attendance/face_scanner_screen.dart';
 
 class HomePage extends StatefulWidget {
@@ -500,6 +512,17 @@ class _HomePageState extends State<HomePage> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   children: [
                     _drawerItem(
+                      Icons.link_rounded,
+                      'Marketing Users',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const MarketingUsersView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
                       Icons.mark_email_read_outlined,
                       'Email Marketing',
                       onTap: () {
@@ -510,19 +533,117 @@ class _HomePageState extends State<HomePage> {
                         );
                       },
                     ),
-                    _drawerItem(Icons.chat_bubble_outline, 'WhatsApp Marketing'),
-                    _drawerItem(Icons.sms_outlined, 'SMS Marketing'),
-                    _drawerItem(Icons.hub_outlined, 'Platforms'),
-                    _drawerItem(Icons.alt_route_outlined, 'Channels'),
+                    _drawerItem(
+                      Icons.chat_bubble_outline,
+                      'WhatsApp Marketing',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const WhatsAppMarketingView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.sms_outlined,
+                      'SMS Marketing',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const SMSMarketingView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.hub_outlined,
+                      'Platforms',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const PlatformsView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.alt_route_outlined,
+                      'Channels',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const ChannelsView()),
+                        );
+                      },
+                    ),
                     const Divider(color: Color(0xFF1E4B7A), height: 20),
-                    _drawerItem(Icons.adjust_rounded, 'Lead Sources'),
-                    _drawerItem(Icons.track_changes_rounded, 'Campaign Objectives'),
-                    _drawerItem(Icons.layers_outlined, 'Campaign Types'),
-                    _drawerItem(Icons.link_rounded, 'UTM Builder'),
-                    _drawerItem(Icons.podcasts_outlined, 'Lead Capture'),
-                    _drawerItem(Icons.dynamic_form_outlined, 'Capture Form Builder'),
-                    _drawerItem(Icons.web_stories_outlined, 'Landing Pages'),
-                    _drawerItem(Icons.monetization_on_outlined, 'Revenue Attribution'),
+                    _drawerItem(
+                      Icons.adjust_rounded,
+                      'Lead Sources',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const LeadSourcesView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.track_changes_rounded,
+                      'Campaign Objectives',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const CampaignObjectivesView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.layers_outlined,
+                      'Campaign Types',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const CampaignTypesView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.podcasts_outlined,
+                      'Lead Capture',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const LeadCaptureView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.dynamic_form_outlined,
+                      'Capture Form Builder',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const CaptureFormBuilderView()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.web_stories_outlined,
+                      'Landing Pages',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const LandingPagesView()),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -530,7 +651,16 @@ class _HomePageState extends State<HomePage> {
                 leading: const Icon(Icons.exit_to_app, color: Colors.redAccent),
                 title: const Text('Log Out', style: TextStyle(color: Colors.redAccent, fontSize: 14)),
                 onTap: () {
-                  Navigator.pushReplacement(context, MaterialPageRoute(builder: (context) => const LoginPage()));
+                  Navigator.pop(context); // Close the drawer first
+                  LogoutDialog.show(
+                    context,
+                    onConfirmLogout: () {
+                      Navigator.pushReplacement(
+                        context,
+                        MaterialPageRoute(builder: (context) => const LoginPage()),
+                      );
+                    },
+                  );
                 },
               ),
             ],
