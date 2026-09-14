@@ -1,16 +1,8 @@
 import 'package:flutter/material.dart';
 import 'splash_screen/splash_screen.dart';
-import 'package:camera/camera.dart';
 
-List<CameraDescription> appCameras = [];
-
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  try {
-    appCameras = await availableCameras();
-  } catch (e) {
-    debugPrint('Camera init error: $e');
-  }
   runApp(const MyApp());
 }
 

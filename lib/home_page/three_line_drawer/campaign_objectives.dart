@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
 class CampaignObjectivesView extends StatefulWidget {
   const CampaignObjectivesView({super.key});
@@ -10,6 +11,9 @@ class CampaignObjectivesView extends StatefulWidget {
 class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoading = true;
+  bool _showBackToTopButton = false;
 
   final List<String> _commonObjectives = [
     'Lead Generation',
@@ -25,20 +29,70 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
     'Upselling',
   ];
 
-  final List<Map<String, dynamic>> _configuredObjectives = [
-    {
-      'name': 'Lead Generation',
-      'status': 'Active',
-    },
-  ];
+  List<Map<String, dynamic>> _configuredObjectives = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchObjectives();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchObjectives() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getObjectives();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['objectives'];
+      if (rawData is List) {
+        setState(() {
+          _configuredObjectives = rawData.map<Map<String, dynamic>>((item) {
+            final String statusVal = item['status']?.toString() == 'ACTIVE' ? 'Active' : 'Inactive';
+            return {
+              'name': item['name'] ?? 'Objective',
+              'status': statusVal,
+            };
+          }).toList();
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      setState(() {
+        _configuredObjectives = [
+          {
+            'name': 'Lead Generation',
+            'status': 'Active',
+          },
+        ];
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  // --- WARNING POPUP: Already Selected ---
   void _showAlreadySelectedWarning(String name) {
     showDialog(
       context: context,
@@ -72,9 +126,9 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
     );
   }
 
-  // --- MODAL: Add Objective ---
   void _openAddObjectiveModal() {
     final nameController = TextEditingController();
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
@@ -145,25 +199,52 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
                           ),
                           const SizedBox(width: 12),
                           ElevatedButton(
-                            onPressed: () {
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
                               final text = nameController.text.trim();
-                              if (text.isNotEmpty) {
-                                final exists = _configuredObjectives.any(
-                                      (item) => item['name'].toString().toLowerCase() == text.toLowerCase(),
+                              if (text.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Please enter objective name!'), backgroundColor: Colors.red),
                                 );
-                                if (exists) {
-                                  Navigator.pop(dialogContext);
-                                  _showAlreadySelectedWarning(text);
-                                  return;
-                                }
+                                return;
+                              }
+
+                              final exists = _configuredObjectives.any(
+                                    (item) => item['name'].toString().toLowerCase() == text.toLowerCase(),
+                              );
+                              if (exists) {
+                                Navigator.pop(dialogContext);
+                                _showAlreadySelectedWarning(text);
+                                return;
+                              }
+
+                              setDialogState(() => isSubmitting = true);
+
+                              final response = await ApiService.createObjective(name: text);
+
+                              if (!context.mounted) return;
+
+                              setDialogState(() => isSubmitting = false);
+
+                              if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
                                 setState(() {
                                   _configuredObjectives.add({
                                     'name': text,
                                     'status': 'Active',
                                   });
                                 });
+
+                                Navigator.pop(dialogContext);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Objective created successfully!'), backgroundColor: Color(0xFF10B981)),
+                                );
+                              } else {
+                                final errorMsg = response != null && response['message'] != null ? response['message'] : 'Failed to create objective.';
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
+                                );
                               }
-                              Navigator.pop(dialogContext);
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF005F60),
@@ -172,7 +253,9 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
-                            child: const Text('Add objective', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                            child: isSubmitting
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                : const Text('Add objective', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ),
@@ -187,7 +270,6 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
     );
   }
 
-  // --- MODAL: Edit Objective ---
   void _openEditObjectiveModal(int index) {
     final objective = _configuredObjectives[index];
     final nameController = TextEditingController(text: objective['name']);
@@ -318,7 +400,7 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
     );
   }
 
-  void _addObjective(String name) {
+  void _addObjective(String name) async {
     final exists = _configuredObjectives.any(
           (item) => item['name'].toString().toLowerCase() == name.toLowerCase(),
     );
@@ -326,15 +408,29 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
       _showAlreadySelectedWarning(name);
       return;
     }
-    setState(() {
-      _configuredObjectives.add({
-        'name': name,
-        'status': 'Active',
+
+    final response = await ApiService.createObjective(name: name);
+    if (!mounted) return;
+    if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
+      setState(() {
+        _configuredObjectives.add({
+          'name': name,
+          'status': 'Active',
+        });
       });
-    });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Objective "$name" added successfully!'), backgroundColor: const Color(0xFF10B981)),
+      );
+    } else {
+      setState(() {
+        _configuredObjectives.add({
+          'name': name,
+          'status': 'Active',
+        });
+      });
+    }
   }
 
-  // --- POPUP: Delete Confirmation Warning ---
   void _confirmDeleteObjective(int index) {
     showDialog(
       context: context,
@@ -410,12 +506,14 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Breadcrumb, Header & Action Button
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -474,8 +572,6 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
               ],
             ),
             const SizedBox(height: 24),
-
-            // 2. Common Objectives Card
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(18),
@@ -531,8 +627,6 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
               ),
             ),
             const SizedBox(height: 20),
-
-            // 3. Configured Objectives Card
             Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -542,7 +636,6 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Header Row: Search & Status Filter
                   Padding(
                     padding: const EdgeInsets.all(16.0),
                     child: LayoutBuilder(
@@ -598,8 +691,6 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
                     ),
                   ),
                   const Divider(height: 1, color: Color(0xFFE2E8F0)),
-
-                  // Configured List
                   if (filteredObjectives.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 48.0),
@@ -615,7 +706,7 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: filteredObjectives.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      separatorBuilder: (_, _) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
                       itemBuilder: (context, index) {
                         final objective = filteredObjectives[index];
                         final originalIndex = _configuredObjectives.indexWhere((o) => o['name'] == objective['name']);
@@ -696,8 +787,18 @@ class _CampaignObjectivesViewState extends State<CampaignObjectivesView> {
               ),
             ),
           ],
-        ),
       ),
+    ),
+    floatingActionButton: _showBackToTopButton
+    ? FloatingActionButton(
+    mini: true,
+    backgroundColor: tealColor,
+    foregroundColor: Colors.white,
+    elevation: 4,
+    onPressed: _scrollToTop,
+    child: const Icon(Icons.arrow_upward_rounded, size: 20),
+    )
+    : null,
     );
   }
 

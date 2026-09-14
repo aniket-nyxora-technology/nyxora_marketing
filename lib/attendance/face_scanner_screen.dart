@@ -246,17 +246,28 @@ class _FaceScannerScreenState extends State<FaceScannerScreen> {
   Future<void> _onVerificationComplete() async {
     setState(() {
       _isProcessingSuccess = true;
-      _statusMessage = '3 Blinks verified! Recording ${widget.actionTitle}...';
+      _statusMessage = '3 Blinks verified! Capturing verification photo...';
     });
 
+    String? capturedImagePath;
     try {
       await _controller?.stopImageStream();
-    } catch (_) {}
+      await Future.delayed(const Duration(milliseconds: 150));
+      if (_controller != null && _controller!.value.isInitialized) {
+        final XFile photo = await _controller!.takePicture();
+        capturedImagePath = photo.path;
+      }
+    } catch (e) {
+      debugPrint('Error capturing verification photo: $e');
+    }
 
-    await Future.delayed(const Duration(milliseconds: 600));
+    await Future.delayed(const Duration(milliseconds: 300));
 
     if (mounted) {
-      Navigator.pop(context, true);
+      Navigator.pop(context, {
+        'isVerified': true,
+        'imagePath': capturedImagePath,
+      });
     }
   }
 
@@ -280,7 +291,7 @@ class _FaceScannerScreenState extends State<FaceScannerScreen> {
         elevation: 0,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
-          onPressed: () => Navigator.pop(context, false),
+          onPressed: () => Navigator.pop(context, {'isVerified': false}),
         ),
         title: Text(
           '${widget.actionTitle} Verification',

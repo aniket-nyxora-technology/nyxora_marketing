@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
 class ChannelsView extends StatefulWidget {
   const ChannelsView({super.key});
@@ -11,16 +12,62 @@ class _ChannelsViewState extends State<ChannelsView> {
   String _selectedAccount = 'All accounts';
   String _selectedPlatform = 'All platforms';
   final TextEditingController _searchController = TextEditingController();
+  bool _isLoading = true;
 
-  final List<Map<String, dynamic>> _channels = [
-    {
-      'initial': 'Y',
-      'title': 'Youtube c/n',
-      'account': 'Nyxora Ac',
-      'platform': 'Facebook',
-      'url': 'https://djhghjd.com',
-    },
-  ];
+  List<Map<String, dynamic>> _channels = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchChannels();
+  }
+
+  void _fetchChannels() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getChannels();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['channels'];
+      if (rawData is List) {
+        setState(() {
+          _channels = rawData.map<Map<String, dynamic>>((item) {
+            final title = item['name']?.toString() ?? 'Channel';
+            final accountName = item['account'] != null && item['account']['name'] != null
+                ? item['account']['name'].toString()
+                : 'Nyxora Ac';
+            final platformName = item['platform'] != null && item['platform']['name'] != null
+                ? item['platform']['name'].toString()
+                : 'Facebook';
+
+            return {
+              'initial': title.isNotEmpty ? title[0].toUpperCase() : 'C',
+              'title': title,
+              'account': accountName,
+              'platform': platformName,
+              'url': item['link']?.toString() ?? 'https://example.com',
+            };
+          }).toList();
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      // Fallback default list if API returns empty or fails in test environment
+      setState(() {
+        _channels = [
+          {
+            'initial': 'Y',
+            'title': 'Youtube c/n',
+            'account': 'Nyxora Ac',
+            'platform': 'Facebook',
+            'url': 'https://djhghjd.com',
+          },
+        ];
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -378,7 +425,9 @@ class _ChannelsViewState extends State<ChannelsView> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,22 +1,61 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
 // Ad Account Data Model
 class AdAccountItem {
+  final int id;
   final String accountName;
   final String adPlatform;
   final String accountId;
   final String currency;
   final String connectedUser;
   final String status;
+  final String integrationType;
+  final String lastSync;
 
   AdAccountItem({
+    this.id = 0,
     required this.accountName,
     required this.adPlatform,
     required this.accountId,
     required this.currency,
     required this.connectedUser,
-    this.status = 'CONNECTED',
+    this.status = 'ACTIVE',
+    this.integrationType = 'OAUTH',
+    this.lastSync = '',
   });
+
+  factory AdAccountItem.fromJson(Map<String, dynamic> json) {
+    final platform = json['platform'] ?? {};
+    String platformName = 'Google';
+    if (platform is Map) {
+      platformName = platform['name'] ?? 'Google';
+    } else if (platform is String) {
+      platformName = platform;
+    }
+
+    String formattedSync = '';
+    if (json['lastSync'] != null) {
+      try {
+        final date = DateTime.parse(json['lastSync']);
+        formattedSync = '${date.day}/${date.month}/${date.year}, ${date.hour > 12 ? date.hour - 12 : (date.hour == 0 ? 12 : date.hour)}:${date.minute.toString().padLeft(2, '0')}:${date.second.toString().padLeft(2, '0')} ${date.hour >= 12 ? 'pm' : 'am'}';
+      } catch (e) {
+        formattedSync = json['lastSync'].toString();
+      }
+    }
+
+    return AdAccountItem(
+      id: json['id'] ?? 0,
+      accountName: json['name'] ?? '',
+      adPlatform: platformName,
+      accountId: json['externalAccountId'] ?? '',
+      currency: json['currency'] ?? 'INR',
+      connectedUser: json['connectedUser'] ?? '',
+      status: json['status'] ?? 'ACTIVE',
+      integrationType: json['integrationType'] ?? 'OAUTH',
+      lastSync: formattedSync,
+    );
+  }
 }
 
 class AccountView extends StatefulWidget {
@@ -27,33 +66,86 @@ class AccountView extends StatefulWidget {
 }
 
 class _AccountViewState extends State<AccountView> {
-  // Live List of Connected Accounts
-  final List<AdAccountItem> _accounts = [
-    AdAccountItem(
-      accountName: 'Nyxora Growth Ads',
-      adPlatform: 'Meta Ads',
-      accountId: 'act_1092837461',
-      currency: 'INR - Indian Rupee',
-      connectedUser: 'marketing@nyxora.com',
-    ),
-    AdAccountItem(
-      accountName: 'Search Global Scale',
-      adPlatform: 'Google Ads',
-      accountId: '982-104-5829',
-      currency: 'USD - US Dollar',
-      connectedUser: 'aniket@nyxora.com',
-    ),
-  ];
+  List<AdAccountItem> _allAccounts = [];
+  bool _isLoading = true;
+  bool _hasFetched = false;
+  bool _showBackToTopButton = false;
 
-  void _openAddAccountDialog() {
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  String _selectedPlatformFilter = 'All platforms';
+  String _selectedStatusFilter = 'All statuses';
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchAccounts();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasFetched) {
+      _hasFetched = true;
+      _fetchAccounts();
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchAccounts() async {
+    setState(() => _isLoading = true);
+
+    final response = await ApiService.getAccounts();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'];
+      List list = [];
+
+      if (rawData is List) {
+        list = rawData;
+      } else if (rawData is Map) {
+        list = rawData['accounts'] ?? rawData['items'] ?? [];
+      }
+
+      setState(() {
+        _allAccounts = list.map((e) => AdAccountItem.fromJson(e)).toList();
+        _isLoading = false;
+      });
+    } else {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  void _openAddAccountDialog({AdAccountItem? editItem}) {
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (context) => _AddAccountModal(
-        onAccountAdded: (newAccount) {
-          setState(() {
-            _accounts.insert(0, newAccount);
-          });
+        editAccount: editItem,
+        onAccountAdded: () {
+          _fetchAccounts();
         },
       ),
     );
@@ -78,18 +170,33 @@ class _AccountViewState extends State<AccountView> {
             child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
           ),
           ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _accounts.remove(item);
-              });
+            onPressed: () async {
               Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Disconnected ${item.accountName}'),
-                  backgroundColor: const Color(0xFFDC2626),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
+
+              bool success = await ApiService.deleteAccount(item.id);
+
+              if (!mounted) return;
+
+              if (success) {
+                setState(() {
+                  _allAccounts.remove(item);
+                });
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Disconnected ${item.accountName}'),
+                    backgroundColor: const Color(0xFFDC2626),
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Failed to delete account from server.'),
+                    backgroundColor: Colors.red,
+                    behavior: SnackBarBehavior.floating,
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFDC2626),
@@ -107,112 +214,264 @@ class _AccountViewState extends State<AccountView> {
   Widget build(BuildContext context) {
     const tealColor = Color(0xFF005F60);
 
+    final int totalConnected = _allAccounts.length;
+    final int activeIntegrations = _allAccounts.where((a) => a.status.toUpperCase() == 'ACTIVE').length;
+
+    List<AdAccountItem> filteredAccounts = _allAccounts.where((acc) {
+      final matchesSearch = acc.accountName.toLowerCase().contains(_searchController.text.toLowerCase()) ||
+          acc.accountId.toLowerCase().contains(_searchController.text.toLowerCase());
+
+      final matchesPlatform = _selectedPlatformFilter == 'All platforms' || acc.adPlatform.toLowerCase() == _selectedPlatformFilter.toLowerCase();
+      final matchesStatus = _selectedStatusFilter == 'All statuses' || acc.status.toLowerCase() == _selectedStatusFilter.toLowerCase();
+
+      return matchesSearch && matchesPlatform && matchesStatus;
+    }).toList();
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      body: CustomScrollView(
-        slivers: [
-          // Header Summary Card
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      body: RefreshIndicator(
+        onRefresh: () async {
+          _fetchAccounts();
+        },
+        child: CustomScrollView(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 24.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.account_balance_wallet_outlined, size: 14, color: Color(0xFF0D9488)),
+                        SizedBox(width: 6),
+                        Text(
+                          'MARKETING WORKSPACE',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.1,
+                            color: Color(0xFF0D9488),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: const [
+                              Text(
+                                'Accounts',
+                                style: TextStyle(
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Manage the ad and platform accounts used by your marketing team.',
+                                style: TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        ElevatedButton.icon(
+                          onPressed: () => _openAddAccountDialog(),
+                          icon: const Icon(Icons.add, size: 16),
+                          label: const Text(
+                            'Add account',
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: tealColor,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    Row(
+                      children: [
+                        _metricBadge('Connected Accounts', '$totalConnected'),
+                        const SizedBox(width: 12),
+                        _metricBadge('Active Integrations', '$activeIntegrations'),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20.0),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
-                          Text(
-                            'AD INTEGRATIONS',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.1,
-                              color: Color(0xFF0D9488),
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'Connected Accounts',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF0F172A),
-                            ),
-                          ),
-                        ],
+                      Padding(
+                        padding: const EdgeInsets.all(16.0),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            bool isMobile = constraints.maxWidth < 650;
+                            return Flex(
+                              direction: isMobile ? Axis.vertical : Axis.horizontal,
+                              crossAxisAlignment: isMobile ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  flex: isMobile ? 0 : 1,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: const [
+                                      Text(
+                                        'Marketing accounts',
+                                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                      ),
+                                      SizedBox(height: 2),
+                                      Text(
+                                        'Select one of these accounts when creating a channel.',
+                                        style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (isMobile) const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    SizedBox(
+                                      width: 210,
+                                      height: 38,
+                                      child: TextField(
+                                        controller: _searchController,
+                                        onChanged: (val) => setState(() {}),
+                                        style: const TextStyle(fontSize: 13),
+                                        decoration: InputDecoration(
+                                          hintText: 'Search accounts',
+                                          hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
+                                          prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF94A3B8)),
+                                          contentPadding: EdgeInsets.zero,
+                                          filled: true,
+                                          fillColor: const Color(0xFFF8FAFC),
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(8),
+                                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                                          ),
+                                          enabledBorder: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(8),
+                                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      height: 38,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<String>(
+                                          value: _selectedPlatformFilter,
+                                          icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: Color(0xFF64748B)),
+                                          items: ['All platforms', 'Google', 'Facebook', 'LinkedIn', 'Instagram'].map((e) {
+                                            return DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12.5)));
+                                          }).toList(),
+                                          onChanged: (val) => setState(() => _selectedPlatformFilter = val!),
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      height: 38,
+                                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: DropdownButtonHideUnderline(
+                                        child: DropdownButton<String>(
+                                          value: _selectedStatusFilter,
+                                          icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: Color(0xFF64748B)),
+                                          items: ['All statuses', 'ACTIVE', 'INACTIVE'].map((e) {
+                                            return DropdownMenuItem(value: e, child: Text(e, style: const TextStyle(fontSize: 12.5)));
+                                          }).toList(),
+                                          onChanged: (val) => setState(() => _selectedStatusFilter = val!),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
-                      ElevatedButton.icon(
-                        onPressed: _openAddAccountDialog,
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text(
-                          'Add account',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                      const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                      _isLoading
+                          ? const Padding(
+                        padding: EdgeInsets.all(40.0),
+                        child: Center(child: CircularProgressIndicator(color: tealColor)),
+                      )
+                          : filteredAccounts.isEmpty
+                          ? const Padding(
+                        padding: EdgeInsets.all(40.0),
+                        child: Center(
+                          child: Text('No accounts found', style: TextStyle(color: Color(0xFF64748B))),
                         ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: tealColor,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
+                      )
+                          : ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: filteredAccounts.length,
+                        separatorBuilder: (context, index) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                        itemBuilder: (context, index) {
+                          return _buildAccountCard(filteredAccounts[index]);
+                        },
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      _metricBadge('Connected Accounts', '${_accounts.length}'),
-                      const SizedBox(width: 8),
-                      _metricBadge('Active Integrations', '${_accounts.where((a) => a.status == 'CONNECTED').length}'),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-
-          // Accounts List
-          _accounts.isEmpty
-              ? SliverFillRemaining(
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.account_balance_wallet_outlined, size: 54, color: Color(0xFFCBD5E1)),
-                  SizedBox(height: 8),
-                  Text(
-                    'No ad accounts linked',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF64748B)),
-                  ),
-                  Text(
-                    'Tap "Add account" to connect OAuth credentials.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                  ),
-                ],
-              ),
-            ),
-          )
-              : SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 4.0),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                    (context, index) => _buildAccountCard(_accounts[index]),
-                childCount: _accounts.length,
-              ),
-            ),
-          ),
-        ],
+            const SliverToBoxAdapter(child: SizedBox(height: 30)),
+          ],
+        ),
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: tealColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 
   Widget _metricBadge(String label, String value) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(10),
@@ -221,9 +480,9 @@ class _AccountViewState extends State<AccountView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-            const SizedBox(height: 2),
-            Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            Text(label, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+            const SizedBox(height: 4),
+            Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
           ],
         ),
       ),
@@ -231,123 +490,68 @@ class _AccountViewState extends State<AccountView> {
   }
 
   Widget _buildAccountCard(AdAccountItem item) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.all(16.0),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE6FFFA),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.account_balance_wallet_outlined, color: Color(0xFF0D9488), size: 22),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
                   item.accountName,
                   style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFDEF7EC),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      item.status,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF03543F),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  PopupMenuButton<String>(
-                    padding: EdgeInsets.zero,
-                    icon: const Icon(Icons.more_vert, size: 20, color: Color(0xFF64748B)),
-                    onSelected: (action) {
-                      if (action == 'delete') {
-                        _confirmDeleteAccount(item);
-                      }
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Row(
-                          children: [
-                            Icon(Icons.link_off_rounded, size: 18, color: Color(0xFFDC2626)),
-                            SizedBox(width: 8),
-                            Text(
-                              'Disconnect Account',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFFDC2626),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 3),
+                Text(
+                  '${item.adPlatform} • ID: ${item.accountId} • ${item.currency}',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${item.status} • ${item.integrationType} • Last sync: ${item.lastSync.isEmpty ? 'N/A' : item.lastSync}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            '${item.adPlatform} • ${item.accountId}',
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-          ),
-          const Divider(height: 18, color: Color(0xFFF1F5F9)),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _detailColumn('Billing Currency', item.currency),
-              _detailColumn('Connected User', item.connectedUser),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF94A3B8)),
+                onPressed: () => _openAddAccountDialog(editItem: item),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFF94A3B8)),
+                onPressed: () => _confirmDeleteAccount(item),
+              ),
             ],
           ),
         ],
       ),
-    );
-  }
-
-  Widget _detailColumn(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: const TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8))),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1E293B)),
-        ),
-      ],
     );
   }
 }
 
-// Add Account Modal with Searchable Currency Selector
+// Add/Edit Account Modal
 class _AddAccountModal extends StatefulWidget {
-  final ValueChanged<AdAccountItem> onAccountAdded;
+  final AdAccountItem? editAccount;
+  final VoidCallback onAccountAdded;
 
-  const _AddAccountModal({required this.onAccountAdded});
+  const _AddAccountModal({this.editAccount, required this.onAccountAdded});
 
   @override
   State<_AddAccountModal> createState() => _AddAccountModalState();
@@ -356,44 +560,32 @@ class _AddAccountModal extends StatefulWidget {
 class _AddAccountModalState extends State<_AddAccountModal> {
   final _formKey = GlobalKey<FormState>();
 
-  final _nameController = TextEditingController();
-  final _idController = TextEditingController();
-  final _currencyController = TextEditingController(text: 'INR - Indian Rupee');
-  final _userController = TextEditingController();
+  late TextEditingController _nameController;
+  late TextEditingController _idController;
+  late TextEditingController _currencyController;
+  late TextEditingController _userController;
 
   String? _selectedPlatform;
+  bool _isLoading = false;
+
   final List<String> _platforms = [
-    'Meta Ads (Facebook / Instagram)',
-    'Google Ads',
-    'LinkedIn Ads',
-    'TikTok Ads',
-    'X (Twitter) Ads',
+    'Facebook',
+    'Google',
+    'Instagram',
+    'LinkedIn',
   ];
 
-  // Comprehensive Currency List
-  final List<Map<String, String>> _allCurrencies = [
-    {'code': 'INR', 'name': 'Indian Rupee', 'symbol': '₹'},
-    {'code': 'USD', 'name': 'United States Dollar', 'symbol': '\$'},
-    {'code': 'EUR', 'name': 'Euro', 'symbol': '€'},
-    {'code': 'GBP', 'name': 'British Pound Sterling', 'symbol': '£'},
-    {'code': 'AED', 'name': 'United Arab Emirates Dirham', 'symbol': 'د.إ'},
-    {'code': 'CAD', 'name': 'Canadian Dollar', 'symbol': 'CA\$'},
-    {'code': 'AUD', 'name': 'Australian Dollar', 'symbol': 'A\$'},
-    {'code': 'SGD', 'name': 'Singapore Dollar', 'symbol': 'S\$'},
-    {'code': 'JPY', 'name': 'Japanese Yen', 'symbol': '¥'},
-    {'code': 'CNY', 'name': 'Chinese Yuan', 'symbol': '¥'},
-    {'code': 'SAR', 'name': 'Saudi Riyal', 'symbol': '﷼'},
-    {'code': 'QAR', 'name': 'Qatari Riyal', 'symbol': 'QR'},
-    {'code': 'CHF', 'name': 'Swiss Franc', 'symbol': 'CHF'},
-    {'code': 'BRL', 'name': 'Brazilian Real', 'symbol': 'R\$'},
-    {'code': 'ZAR', 'name': 'South African Rand', 'symbol': 'R'},
-    {'code': 'NZD', 'name': 'New Zealand Dollar', 'symbol': 'NZ\$'},
-    {'code': 'MYR', 'name': 'Malaysian Ringgit', 'symbol': 'RM'},
-    {'code': 'THB', 'name': 'Thai Baht', 'symbol': '฿'},
-    {'code': 'IDR', 'name': 'Indonesian Rupiah', 'symbol': 'Rp'},
-    {'code': 'PHP', 'name': 'Philippine Peso', 'symbol': '₱'},
-    {'code': 'KRW', 'name': 'South Korean Won', 'symbol': '₩'},
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.editAccount?.accountName ?? '');
+    _idController = TextEditingController(text: widget.editAccount?.accountId ?? '');
+    _currencyController = TextEditingController(text: widget.editAccount?.currency ?? 'INR');
+    _userController = TextEditingController(text: widget.editAccount?.connectedUser ?? '');
+    _selectedPlatform = widget.editAccount?.adPlatform != null && _platforms.contains(widget.editAccount?.adPlatform)
+        ? widget.editAccount?.adPlatform
+        : 'Google';
+  }
 
   @override
   void dispose() {
@@ -404,187 +596,54 @@ class _AddAccountModalState extends State<_AddAccountModal> {
     super.dispose();
   }
 
-  // Opens a searchable bottom sheet selector
-  void _openSearchableCurrencyPicker() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        String searchQuery = '';
-        return StatefulBuilder(
-          builder: (context, setModalState) {
-            final filteredCurrencies = _allCurrencies.where((c) {
-              final query = searchQuery.toLowerCase();
-              return c['code']!.toLowerCase().contains(query) ||
-                  c['name']!.toLowerCase().contains(query);
-            }).toList();
-
-            return Container(
-              height: MediaQuery.of(context).size.height * 0.75,
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 8),
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFCBD5E1),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 8.0),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Select Currency',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF0F172A),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 22, color: Color(0xFF64748B)),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Search Field
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 6.0),
-                    child: TextField(
-                      autofocus: false,
-                      onChanged: (val) {
-                        setModalState(() {
-                          searchQuery = val;
-                        });
-                      },
-                      style: const TextStyle(fontSize: 13),
-                      decoration: InputDecoration(
-                        hintText: 'Search by currency name or code (e.g. USD, Rupee)...',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
-                        prefixIcon: const Icon(Icons.search_rounded, size: 20, color: Color(0xFF0D9488)),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF0D9488), width: 1.5),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const Divider(height: 16, color: Color(0xFFE2E8F0)),
-                  // Currency List View
-                  Expanded(
-                    child: filteredCurrencies.isEmpty
-                        ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: const [
-                          Icon(Icons.search_off_rounded, size: 44, color: Color(0xFFCBD5E1)),
-                          SizedBox(height: 8),
-                          Text(
-                            'No matching currency found',
-                            style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
-                          ),
-                        ],
-                      ),
-                    )
-                        : ListView.separated(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      itemCount: filteredCurrencies.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
-                      itemBuilder: (context, index) {
-                        final currency = filteredCurrencies[index];
-                        final isSelected = _currencyController.text.startsWith(currency['code']!);
-                        return ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          leading: Container(
-                            width: 38,
-                            height: 38,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: isSelected ? const Color(0xFFCCFBF1) : const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              currency['symbol']!,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: isSelected ? const Color(0xFF0F766E) : const Color(0xFF475569),
-                              ),
-                            ),
-                          ),
-                          title: Text(
-                            '${currency['code']} - ${currency['name']}',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                              color: isSelected ? const Color(0xFF0F766E) : const Color(0xFF1E293B),
-                            ),
-                          ),
-                          trailing: isSelected
-                              ? const Icon(Icons.check_circle_rounded, size: 20, color: Color(0xFF0D9488))
-                              : null,
-                          onTap: () {
-                            setState(() {
-                              _currencyController.text = '${currency['code']} - ${currency['name']}';
-                            });
-                            Navigator.pop(context);
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _submit() {
+  void _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final newAccount = AdAccountItem(
-      accountName: _nameController.text.trim(),
-      adPlatform: _selectedPlatform ?? 'Custom Platform',
-      accountId: _idController.text.trim(),
-      currency: _currencyController.text.trim(),
+    setState(() => _isLoading = true);
+
+    int platformId = 1;
+    if (_selectedPlatform != null) {
+      if (_selectedPlatform!.contains('Facebook')) {
+        platformId = 2;
+      } else if (_selectedPlatform!.contains('LinkedIn') || _selectedPlatform!.contains('Instagram')) {
+        platformId = 3;
+      } else {
+        platformId = 1;
+      }
+    }
+
+    final response = await ApiService.createAccount(
+      name: _nameController.text.trim(),
+      externalAccountId: _idController.text.trim(),
+      platformId: platformId,
+      currency: _currencyController.text.trim().toUpperCase(),
       connectedUser: _userController.text.trim(),
+      integrationType: 'OAUTH',
     );
 
-    widget.onAccountAdded(newAccount);
-    Navigator.pop(context);
+    if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Account "${newAccount.accountName}" connected successfully'),
-        backgroundColor: const Color(0xFF005F60),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    setState(() => _isLoading = false);
+
+    if (response != null && (response['success'] == true || response['id'] != null)) {
+      widget.onAccountAdded();
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Account saved successfully'),
+          backgroundColor: Color(0xFF005F60),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to save account. Please check details.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   @override
@@ -606,9 +665,9 @@ class _AddAccountModalState extends State<_AddAccountModal> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Add account',
-                      style: TextStyle(
+                    Text(
+                      widget.editAccount == null ? 'Add account' : 'Edit account',
+                      style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                         color: Color(0xFF0F172A),
@@ -643,7 +702,7 @@ class _AddAccountModalState extends State<_AddAccountModal> {
 
                 _buildLabel('Ad Platform'),
                 DropdownButtonFormField<String>(
-                  value: _selectedPlatform,
+                  initialValue: _selectedPlatform,
                   hint: const Text(
                     'Select platform',
                     style: TextStyle(fontSize: 13, color: Color(0xFF94A3B8)),
@@ -668,20 +727,10 @@ class _AddAccountModalState extends State<_AddAccountModal> {
                 ),
                 const SizedBox(height: 16),
 
-                // Searchable Currency Input Field
-                _buildLabel('Currency'),
-                TextFormField(
+                _buildLabel('Currency (e.g. INR, USD)'),
+                _buildTextField(
                   controller: _currencyController,
-                  readOnly: true,
-                  onTap: _openSearchableCurrencyPicker,
-                  style: const TextStyle(fontSize: 13, color: Color(0xFF1E293B)),
-                  decoration: _inputDecoration('Select currency').copyWith(
-                    suffixIcon: const Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      color: Color(0xFF64748B),
-                      size: 22,
-                    ),
-                  ),
+                  hint: 'INR',
                 ),
                 const SizedBox(height: 16),
 
@@ -709,7 +758,7 @@ class _AddAccountModalState extends State<_AddAccountModal> {
                     ),
                     const SizedBox(width: 12),
                     ElevatedButton(
-                      onPressed: _submit,
+                      onPressed: _isLoading ? null : _submit,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF005F60),
                         foregroundColor: Colors.white,
@@ -719,9 +768,15 @@ class _AddAccountModalState extends State<_AddAccountModal> {
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
-                      child: const Text(
-                        'Add account',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                      child: _isLoading
+                          ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                      )
+                          : Text(
+                        widget.editAccount == null ? 'Add account' : 'Save changes',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                       ),
                     ),
                   ],

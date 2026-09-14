@@ -16,6 +16,10 @@ class _UTMViewState extends State<UTMView> {
   final _termController = TextEditingController();
   final _contentController = TextEditingController();
 
+  // Scroll Controller for Scroll-to-Top feature
+  final ScrollController _scrollController = ScrollController();
+  bool _showBackToTopButton = false;
+
   final List<String> _sourcePresets = [
     'google',
     'facebook',
@@ -58,6 +62,16 @@ class _UTMViewState extends State<UTMView> {
     _campaignController.addListener(_buildGeneratedUrl);
     _termController.addListener(_buildGeneratedUrl);
     _contentController.addListener(_buildGeneratedUrl);
+
+    // Listen to scroll position
+    _scrollController.addListener(() {
+      final show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
   }
 
   @override
@@ -68,7 +82,16 @@ class _UTMViewState extends State<UTMView> {
     _campaignController.dispose();
     _termController.dispose();
     _contentController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
   }
 
   void _buildGeneratedUrl() {
@@ -142,6 +165,7 @@ class _UTMViewState extends State<UTMView> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       body: SingleChildScrollView(
+        controller: _scrollController, // Attached scroll controller here
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 18.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -315,6 +339,17 @@ class _UTMViewState extends State<UTMView> {
           ],
         ),
       ),
+      // ChatGPT style Scroll-to-Top Floating Action Button
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: const Color(0xFF005F60),
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 

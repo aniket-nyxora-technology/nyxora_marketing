@@ -356,7 +356,7 @@ class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: _formFields.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
                 itemBuilder: (context, index) {
                   final field = _formFields[index];
                   return Container(
@@ -589,7 +589,7 @@ class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         itemCount: filteredForms.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (context, index) {
                           final form = filteredForms[index];
                           final originalIndex = _savedForms.indexWhere((f) => f['title'] == form['title']);

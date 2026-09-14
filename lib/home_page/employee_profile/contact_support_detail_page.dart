@@ -50,10 +50,15 @@ class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
           ),
           child: StatefulBuilder(
             builder: (context, setModalState) {
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+              return ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: (MediaQuery.of(context).size.height - MediaQuery.of(context).viewInsets.bottom) * 0.85,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   const Text(
                     'Raise Support Ticket',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
@@ -142,9 +147,11 @@ class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
                   ),
                   const SizedBox(height: 20),
                 ],
-              );
-            },
-          ),
+              ),
+            ),
+          );
+        },
+      ),
         );
       },
     );
@@ -162,10 +169,11 @@ class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
       builder: (context) {
         return Padding(
           padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -216,6 +224,7 @@ class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
               ),
             ],
           ),
+        ),
         );
       },
     );

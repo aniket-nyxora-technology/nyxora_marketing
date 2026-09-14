@@ -1,38 +1,164 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
-class TasksDetailPage extends StatelessWidget {
+class TasksDetailPage extends StatefulWidget {
   const TasksDetailPage({super.key});
 
   @override
+  State<TasksDetailPage> createState() => _TasksDetailPageState();
+}
+
+class _TasksDetailPageState extends State<TasksDetailPage> {
+  List<Map<String, dynamic>> _tasksList = [];
+  bool _isLoading = true;
+  int _completedCount = 0;
+  int _pendingCount = 0;
+  bool _showBackToTopButton = false;
+
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchTasks();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchTasks() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getTasks();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['tasks'];
+      if (rawData is List) {
+        int completed = 0;
+        int pending = 0;
+
+        final fetchedTasks = rawData.map<Map<String, dynamic>>((item) {
+          final String title = item['title'] ?? item['name'] ?? 'Task Assignment';
+          final String status = item['status'] ?? 'Pending';
+
+          if (status.toUpperCase() == 'COMPLETED' || status.toUpperCase() == 'DONE') {
+            completed++;
+          } else {
+            pending++;
+          }
+
+          Color statusColor;
+          if (status.toUpperCase() == 'COMPLETED' || status.toUpperCase() == 'DONE') {
+            statusColor = const Color(0xFF10B981);
+          } else if (status.toUpperCase() == 'IN PROGRESS') {
+            statusColor = const Color(0xFF3B82F6);
+          } else {
+            statusColor = const Color(0xFFF97316);
+          }
+
+          return {
+            'title': title,
+            'status': status,
+            'color': statusColor,
+          };
+        }).toList();
+
+        setState(() {
+          _tasksList = fetchedTasks;
+          _completedCount = completed;
+          _pendingCount = pending;
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      // Fallback default list if API returns empty or fails in test environment
+      setState(() {
+        _tasksList = [
+          {'title': 'Finalize Q4 Lead Gen Campaign Strategy', 'status': 'Completed', 'color': const Color(0xFF10B981)},
+          {'title': 'Review Google Ads ROAS attribution', 'status': 'Pending review', 'color': const Color(0xFFF97316)},
+          {'title': 'Update landing page dynamic CTA tracking', 'status': 'In progress', 'color': const Color(0xFF3B82F6)},
+        ];
+        _completedCount = 1;
+        _pendingCount = 2;
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    const primaryColor = Color(0xFF0F3966);
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0F3966),
+        backgroundColor: primaryColor,
         title: const Text('Tasks & Assignments', style: TextStyle(color: Colors.white, fontSize: 16)),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: ListView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: primaryColor))
+          : ListView(
+        controller: _scrollController,
         padding: const EdgeInsets.all(16),
         children: [
           Row(
             children: [
-              Expanded(child: _taskCountCard('Completed', '24', Icons.check_circle_outline_rounded, const Color(0xFF10B981))),
+              Expanded(child: _taskCountCard('Completed', _completedCount.toString(), Icons.check_circle_outline_rounded, const Color(0xFF10B981))),
               const SizedBox(width: 12),
-              Expanded(child: _taskCountCard('Pending', '6', Icons.pending_actions_rounded, const Color(0xFFF97316))),
+              Expanded(child: _taskCountCard('Pending', _pendingCount.toString(), Icons.pending_actions_rounded, const Color(0xFFF97316))),
             ],
           ),
           const SizedBox(height: 16),
-          _taskItemRow('Finalize Q4 Lead Gen Campaign Strategy', 'Completed', const Color(0xFF10B981)),
-          const SizedBox(height: 8),
-          _taskItemRow('Review Google Ads ROAS attribution', 'Pending review', const Color(0xFFF97316)),
-          const SizedBox(height: 8),
-          _taskItemRow('Update landing page dynamic CTA tracking', 'In progress', const Color(0xFF3B82F6)),
+          if (_tasksList.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40.0),
+              child: Center(
+                child: Text('No tasks found.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+              ),
+            )
+          else
+            ..._tasksList.map((task) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8.0),
+                child: _taskItemRow(task['title'], task['status'], task['color']),
+              );
+            }),
         ],
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: primaryColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 

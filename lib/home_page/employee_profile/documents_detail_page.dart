@@ -2,9 +2,83 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
-class DocumentsDetailPage extends StatelessWidget {
+class DocumentsDetailPage extends StatefulWidget {
   const DocumentsDetailPage({super.key});
+
+  @override
+  State<DocumentsDetailPage> createState() => _DocumentsDetailPageState();
+}
+
+class _DocumentsDetailPageState extends State<DocumentsDetailPage> {
+  bool _isLoading = true;
+  bool _showBackToTopButton = false;
+  List<Map<String, String>> _documents = [];
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchPayrollDocuments();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchPayrollDocuments() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getPayroll();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['payroll'] ?? response['documents'];
+      if (rawData is List) {
+        setState(() {
+          _documents = rawData.map<Map<String, String>>((item) {
+            return {
+              'filename': item['filename'] ?? item['name'] ?? 'Payroll_Record.pdf',
+              'subtitle': item['subtitle'] ?? item['description'] ?? 'Verified Record • 1.0 MB',
+            };
+          }).toList();
+          _isLoading = false;
+        });
+      } else {
+        _loadFallbackDocuments();
+      }
+    } else {
+      _loadFallbackDocuments();
+    }
+  }
+
+  void _loadFallbackDocuments() {
+    setState(() {
+      _documents = [
+        {'filename': 'Employment_Contract.pdf', 'subtitle': 'Signed on Jan 15, 2024 • 1.8 MB'},
+        {'filename': 'Salary_Slips_Aug_2026.pdf', 'subtitle': 'Generated on Aug 31, 2026 • 450 KB'},
+        {'filename': 'Tax_Declaration_FY26-27.pdf', 'subtitle': 'Verified • 820 KB'},
+      ];
+      _isLoading = false;
+    });
+  }
 
   Future<void> _downloadDocument(BuildContext context, String filename) async {
     try {
@@ -17,7 +91,7 @@ class DocumentsDetailPage extends StatelessWidget {
         directory = await getApplicationDocumentsDirectory();
       }
 
-      String filePath = '${directory!.path}/$filename';
+      String filePath = '${directory.path}/$filename';
       File file = File(filePath);
       await file.writeAsBytes([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x35]);
 
@@ -40,37 +114,39 @@ class DocumentsDetailPage extends StatelessWidget {
       builder: (context) {
         return Padding(
           padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(child: Text(filename, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)))),
-                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
-                ],
-              ),
-              Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-              const Divider(height: 24),
-              const Text('Official Verified Record', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F3966))),
-              const SizedBox(height: 8),
-              const Text('This document has been verified by the HR Department.', style: TextStyle(fontSize: 11, color: Color(0xFF334155))),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F3966), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
-                  icon: const Icon(Icons.download_rounded, color: Colors.white),
-                  label: const Text('Download to Device', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _downloadDocument(context, filename);
-                  },
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(child: Text(filename, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)))),
+                    IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+                  ],
                 ),
-              ),
-            ],
+                Text(subtitle, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                const Divider(height: 24),
+                const Text('Official Verified Record', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F3966))),
+                const SizedBox(height: 8),
+                const Text('This document has been verified by the HR Department.', style: TextStyle(fontSize: 11, color: Color(0xFF334155))),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F3966), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8))),
+                    icon: const Icon(Icons.download_rounded, color: Colors.white),
+                    label: const Text('Download to Device', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _downloadDocument(context, filename);
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -86,16 +162,30 @@ class DocumentsDetailPage extends StatelessWidget {
         title: const Text('Employee Documents', style: TextStyle(color: Colors.white, fontSize: 16)),
         leading: IconButton(icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18), onPressed: () => Navigator.pop(context)),
       ),
-      body: ListView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : ListView.builder(
+        controller: _scrollController,
         padding: const EdgeInsets.all(16),
-        children: [
-          _documentRow(context, 'Employment_Contract.pdf', 'Signed on Jan 15, 2024 • 1.8 MB'),
-          const SizedBox(height: 8),
-          _documentRow(context, 'Salary_Slips_Aug_2026.pdf', 'Generated on Aug 31, 2026 • 450 KB'),
-          const SizedBox(height: 8),
-          _documentRow(context, 'Tax_Declaration_FY26-27.pdf', 'Verified • 820 KB'),
-        ],
+        itemCount: _documents.length,
+        itemBuilder: (context, index) {
+          final doc = _documents[index];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8.0),
+            child: _documentRow(context, doc['filename']!, doc['subtitle']!),
+          );
+        },
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: const Color(0xFF0F3966),
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 

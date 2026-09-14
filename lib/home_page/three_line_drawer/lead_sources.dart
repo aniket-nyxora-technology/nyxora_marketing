@@ -10,6 +10,8 @@ class LeadSourcesView extends StatefulWidget {
 class _LeadSourcesViewState extends State<LeadSourcesView> {
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _showBackToTopButton = false;
 
   final List<Map<String, dynamic>> _leadSources = [
     {
@@ -39,9 +41,31 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
   }
 
   // --- MODAL: Add Lead Source ---
@@ -354,11 +378,11 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
         ),
       ),
       body: SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Breadcrumb, Header & Action Button
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -417,8 +441,6 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
               ],
             ),
             const SizedBox(height: 24),
-
-            // 2. Configured Sources Card Container
             Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -428,7 +450,6 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Card Header: Title, Search, and Status Dropdown
                   Padding(
                     padding: const EdgeInsets.all(16.0),
                     child: LayoutBuilder(
@@ -484,8 +505,6 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
                     ),
                   ),
                   const Divider(height: 1, color: Color(0xFFE2E8F0)),
-
-                  // Lead Sources List
                   if (filteredSources.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 48.0),
@@ -501,7 +520,7 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: filteredSources.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      separatorBuilder: (_, _) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
                       itemBuilder: (context, index) {
                         final source = filteredSources[index];
                         final originalIndex = _leadSources.indexWhere((s) => s['name'] == source['name']);
@@ -589,6 +608,16 @@ class _LeadSourcesViewState extends State<LeadSourcesView> {
           ],
         ),
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: tealColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 

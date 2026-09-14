@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
 class LandingPagesView extends StatefulWidget {
   const LandingPagesView({super.key});
@@ -10,21 +11,11 @@ class LandingPagesView extends StatefulWidget {
 class _LandingPagesViewState extends State<LandingPagesView> {
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoading = true;
+  bool _showBackToTopButton = false;
 
-  final List<Map<String, dynamic>> _landingPages = [
-    {
-      'title': 'CRM August Promotion',
-      'slug': 'crm-august',
-      'campaign': 'Lead Generation',
-      'product': 'CRM Software',
-      'form': 'Website Lead Form',
-      'status': 'DRAFT',
-      'cta': 'Get started',
-      'seoTitle': 'CRM Software August Offer',
-      'trackingId': 'G-XXXXXXX',
-      'seoDescription': 'Special CRM promotion for August campaign tracking and lead captures.',
-    },
-  ];
+  List<Map<String, dynamic>> _landingPages = [];
 
   final List<String> _campaignOptions = [
     'Select campaign',
@@ -102,8 +93,79 @@ class _LandingPagesViewState extends State<LandingPagesView> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _fetchLandingPages();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchLandingPages() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getLandingPages();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['pages'];
+      if (rawData is List) {
+        setState(() {
+          _landingPages = rawData.map<Map<String, dynamic>>((item) {
+            return {
+              'title': item['title'] ?? item['name'] ?? 'Landing Page',
+              'slug': item['slug'] ?? item['url'] ?? 'page-slug',
+              'campaign': item['campaign'] ?? 'Lead Generation',
+              'product': item['product'] ?? 'CRM Software',
+              'form': item['form'] ?? 'Website Lead Form',
+              'status': item['status'] ?? 'DRAFT',
+              'cta': item['cta'] ?? 'Get started',
+              'seoTitle': item['seoTitle'] ?? '',
+              'trackingId': item['trackingId'] ?? 'G-XXXXXXX',
+              'seoDescription': item['seoDescription'] ?? '',
+            };
+          }).toList();
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      setState(() {
+        _landingPages = [
+          {
+            'title': 'CRM August Promotion',
+            'slug': 'crm-august',
+            'campaign': 'Lead Generation',
+            'product': 'CRM Software',
+            'form': 'Website Lead Form',
+            'status': 'DRAFT',
+            'cta': 'Get started',
+            'seoTitle': 'CRM Software August Offer',
+            'trackingId': 'G-XXXXXXX',
+            'seoDescription': 'Special CRM promotion for August campaign tracking and lead captures.',
+          },
+        ];
+        _isLoading = false;
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -122,6 +184,7 @@ class _LandingPagesViewState extends State<LandingPagesView> {
     String selectedProduct = existingPage?['product'] ?? 'Select product';
     String selectedForm = existingPage?['form'] ?? 'Select capture form';
     String selectedStatus = existingPage?['status'] ?? 'DRAFT';
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
@@ -278,30 +341,16 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                                       isExpanded: true,
                                       menuMaxHeight: 280,
                                       icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF64748B)),
-                                      selectedItemBuilder: (BuildContext context) {
-                                        return _productOptions.map((String item) {
-                                          return Align(
-                                            alignment: Alignment.centerLeft,
-                                            child: Text(
-                                              item,
-                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          );
-                                        }).toList();
-                                      },
                                       onChanged: (val) {
                                         if (val != null) setDialogState(() => selectedProduct = val);
                                       },
                                       items: _productOptions.map((prod) {
                                         return DropdownMenuItem(
                                           value: prod,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(vertical: 4.0),
-                                            child: Text(
-                                              prod,
-                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
-                                            ),
+                                          child: Text(
+                                            prod,
+                                            style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)),
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         );
                                       }).toList(),
@@ -501,8 +550,36 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                           ),
                           const SizedBox(width: 12),
                           ElevatedButton(
-                            onPressed: () {
-                              if (nameController.text.trim().isNotEmpty) {
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                              if (nameController.text.trim().isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Please enter landing page name!'), backgroundColor: Colors.red),
+                                );
+                                return;
+                              }
+
+                              setDialogState(() => isSubmitting = true);
+
+                              final response = await ApiService.createLandingPage(
+                                name: nameController.text.trim(),
+                                url: slugController.text.trim().isNotEmpty ? slugController.text.trim() : 'page-slug',
+                                campaign: selectedCampaign != 'Select campaign' ? selectedCampaign : 'Lead Generation',
+                                product: selectedProduct != 'Select product' ? selectedProduct : 'CRM Software',
+                                form: selectedForm != 'Select capture form' ? selectedForm : 'Website Lead Form',
+                                cta: ctaController.text.trim().isNotEmpty ? ctaController.text.trim() : 'Get started',
+                                status: selectedStatus,
+                                seoTitle: seoTitleController.text.trim(),
+                                trackingId: trackingController.text.trim(),
+                                seoDescription: seoDescController.text.trim(),
+                              );
+
+                              if (!context.mounted) return;
+
+                              setDialogState(() => isSubmitting = false);
+
+                              if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
                                 setState(() {
                                   final data = {
                                     'title': nameController.text.trim(),
@@ -522,8 +599,17 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                                     _landingPages.add(data);
                                   }
                                 });
+
+                                Navigator.pop(dialogContext);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Landing page saved successfully!'), backgroundColor: Color(0xFF10B981)),
+                                );
+                              } else {
+                                final errorMsg = response != null && response['message'] != null ? response['message'] : 'Failed to save landing page.';
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
+                                );
                               }
-                              Navigator.pop(dialogContext);
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF005F60),
@@ -532,7 +618,9 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
-                            child: Text(isEditing ? 'Save changes' : 'Save landing page', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                            child: isSubmitting
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                : Text(isEditing ? 'Save changes' : 'Save landing page', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ),
@@ -625,12 +713,14 @@ class _LandingPagesViewState extends State<LandingPagesView> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Breadcrumb, Header & Action Button
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -689,8 +779,6 @@ class _LandingPagesViewState extends State<LandingPagesView> {
               ],
             ),
             const SizedBox(height: 24),
-
-            // 2. Landing Page Register Card Container
             Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -700,7 +788,6 @@ class _LandingPagesViewState extends State<LandingPagesView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Card Header: Title, Search, and Status Dropdown
                   Padding(
                     padding: const EdgeInsets.all(16.0),
                     child: LayoutBuilder(
@@ -756,8 +843,6 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                     ),
                   ),
                   const Divider(height: 1, color: Color(0xFFE2E8F0)),
-
-                  // Content Body
                   if (filteredPages.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 56.0),
@@ -773,7 +858,7 @@ class _LandingPagesViewState extends State<LandingPagesView> {
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: filteredPages.length,
-                      separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      separatorBuilder: (_, _) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
                       itemBuilder: (context, index) {
                         final page = filteredPages[index];
                         final originalIndex = _landingPages.indexWhere((p) => p['title'] == page['title']);
@@ -839,6 +924,16 @@ class _LandingPagesViewState extends State<LandingPagesView> {
           ],
         ),
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: tealColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 

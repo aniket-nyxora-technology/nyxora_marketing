@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../login_page/login_page.dart';
+import '../services/user_profile_manager.dart';
 import 'dashboard.dart';
 import 'profile.dart';
 import 'analytics.dart';
-import 'UTM.dart';
+import 'utm.dart';
 import 'account.dart';
 import 'campaign.dart';
 import 'three_line_drawer/marketing_users.dart';
@@ -19,8 +19,9 @@ import 'three_line_drawer/campaign_types.dart';
 import 'three_line_drawer/lead_capture.dart';
 import 'three_line_drawer/capture_form_builder.dart';
 import 'three_line_drawer/landing_pages.dart';
-import 'three_line_drawer/log_out_view.dart'; // Import the logout dialog file
-import 'package:bazaar_flow/attendance/face_scanner_screen.dart';
+import 'three_line_drawer/log_out_view.dart';
+import 'employee_profile/attendance_detail_page.dart';
+import 'employee_profile/payroll_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -33,13 +34,39 @@ class _HomePageState extends State<HomePage> {
   int _currentBottomNavIndex = 0;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  // Attendance State & Daily Lock flags
-  bool _hasPunchedInToday = false;
-  bool _hasPunchedOutToday = false;
-  String? _lastAction;
-  String? _attendanceTime;
-  String? _attendanceDate;
-  String? _attendanceLocation;
+  @override
+  void initState() {
+    super.initState();
+    UserProfileManager.initialize();
+  }
+
+  String get _dayWish {
+    final hour = DateTime.now().hour;
+    if (hour >= 5 && hour < 12) {
+      return 'Good Morning';
+    } else if (hour >= 12 && hour < 17) {
+      return 'Good Afternoon';
+    } else if (hour >= 17 && hour < 21) {
+      return 'Good Evening';
+    } else {
+      return 'Good Night';
+    }
+  }
+
+  // String get _dayWishEmoji {
+  //   final hour = DateTime.now().hour;
+  //   if (hour >= 5 && hour < 12) {
+  //     return '☀️';
+  //   } else if (hour >= 12 && hour < 17) {
+  //     return '🌤️';
+  //   } else if (hour >= 17 && hour < 21) {
+  //     return '🌆';
+  //   } else {
+  //     return '🌙';
+  //   }
+  // }
+
+
 
   // Dynamic Notification List
   final List<Map<String, dynamic>> _notifications = [
@@ -53,113 +80,7 @@ class _HomePageState extends State<HomePage> {
     },
   ];
 
-  String _formatTime(DateTime dt) {
-    int hour = dt.hour;
-    String period = hour >= 12 ? 'PM' : 'AM';
-    hour = hour % 12;
-    if (hour == 0) hour = 12;
-    String h = hour.toString().padLeft(2, '0');
-    String m = dt.minute.toString().padLeft(2, '0');
-    String s = dt.second.toString().padLeft(2, '0');
-    return '$h:$m:$s $period';
-  }
 
-  String _formatDate(DateTime dt) {
-    const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-    ];
-    String day = dt.day.toString().padLeft(2, '0');
-    String month = months[dt.month - 1];
-    return '$day $month ${dt.year}';
-  }
-
-  // Attendance Toggle triggering the live camera face verification
-  void _handleAttendanceToggle() async {
-    if (_hasPunchedOutToday) return;
-
-    final actionName = !_hasPunchedInToday ? 'Punch In' : 'Punch Out';
-
-    final bool? isVerified = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => FaceScannerScreen(actionTitle: actionName),
-      ),
-    );
-
-    if (isVerified != true) return;
-
-    final now = DateTime.now();
-    final timeStr = _formatTime(now);
-    final dateStr = _formatDate(now);
-    const locationStr = 'Nyxora HQ, Sector 62, Noida';
-
-    setState(() {
-      if (!_hasPunchedInToday) {
-        _hasPunchedInToday = true;
-        _lastAction = 'Punch In';
-        _attendanceTime = timeStr;
-        _attendanceDate = dateStr;
-        _attendanceLocation = locationStr;
-
-        if (now.hour > 9 || (now.hour == 9 && now.minute > 30)) {
-          _notifications.insert(0, {
-            'id': DateTime.now().millisecondsSinceEpoch.toString(),
-            'title': 'Late Arrival Alert',
-            'desc': 'Punched in at $timeStr (after 9:30 AM shift start).',
-            'time': 'Just now',
-            'icon': Icons.warning_amber_rounded,
-            'color': const Color(0xFFEF4444),
-          });
-        } else {
-          _notifications.insert(0, {
-            'id': DateTime.now().millisecondsSinceEpoch.toString(),
-            'title': 'Attendance Punch In',
-            'desc': 'Marked at $timeStr ($locationStr)',
-            'time': 'Just now',
-            'icon': Icons.login_rounded,
-            'color': const Color(0xFF0D9488),
-          });
-        }
-      } else if (_hasPunchedInToday && !_hasPunchedOutToday) {
-        _hasPunchedOutToday = true;
-        _lastAction = 'Punch Out';
-        _attendanceTime = timeStr;
-        _attendanceDate = dateStr;
-        _attendanceLocation = locationStr;
-
-        if (now.hour < 18 || (now.hour == 18 && now.minute < 30)) {
-          _notifications.insert(0, {
-            'id': DateTime.now().millisecondsSinceEpoch.toString(),
-            'title': 'Early Departure Alert',
-            'desc': 'Punched out at $timeStr (before 6:30 PM shift end).',
-            'time': 'Just now',
-            'icon': Icons.warning_amber_rounded,
-            'color': const Color(0xFFF97316),
-          });
-        } else {
-          _notifications.insert(0, {
-            'id': DateTime.now().millisecondsSinceEpoch.toString(),
-            'title': 'Attendance Punch Out',
-            'desc': 'Marked at $timeStr ($locationStr)',
-            'time': 'Just now',
-            'icon': Icons.logout_rounded,
-            'color': const Color(0xFFDC2626),
-          });
-        }
-      }
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Successfully recorded $_lastAction with face scan'),
-          backgroundColor: const Color(0xFF065F46),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
-  }
 
   void _openNotificationsModal() {
     showModalBottomSheet(
@@ -250,7 +171,7 @@ class _HomePageState extends State<HomePage> {
                         : ListView.separated(
                       padding: const EdgeInsets.all(16),
                       itemCount: _notifications.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
                       itemBuilder: (context, index) {
                         final item = _notifications[index];
                         return Dismissible(
@@ -326,39 +247,6 @@ class _HomePageState extends State<HomePage> {
                       },
                     ),
                   ),
-                  if (_notifications.isNotEmpty) ...[
-                    const Divider(color: Color(0xFFE2E8F0), height: 1),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            setModalState(() {
-                              _notifications.clear();
-                            });
-                            setState(() {});
-                            Navigator.pop(context);
-                          },
-                          icon: const Icon(Icons.clear_all_rounded, size: 18, color: Color(0xFFDC2626)),
-                          label: const Text(
-                            'Clear All Notifications',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFFDC2626),
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            side: const BorderSide(color: Color(0xFFFCA5A5)),
-                            backgroundColor: const Color(0xFFFEF2F2),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             );
@@ -380,100 +268,129 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         backgroundColor: navBarBgColor,
         elevation: 1,
-        centerTitle: true,
+        centerTitle: false,
         leading: IconButton(
           icon: const Icon(Icons.menu_rounded, color: Colors.white, size: 28),
           onPressed: () => _scaffoldKey.currentState?.openDrawer(),
         ),
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Nyxora Technology',
-              style: GoogleFonts.dancingScript(
-                fontSize: 24,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(width: 12),
-            InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: _openNotificationsModal,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
+        title: ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: UserProfileManager.profileNotifier,
+          builder: (context, profile, _) {
+            final employeeName = profile['name']?.toString() ?? 'Aniket Raj';
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _dayWish,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFFBDD2ED),
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.2,
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.notifications_outlined,
-                      size: 20,
-                      color: Colors.white,
+                    const SizedBox(width: 4),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  employeeName,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        actions: [
+          InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: _openNotificationsModal,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.12),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.notifications_outlined,
+                    size: 20,
+                    color: Colors.white,
+                  ),
+                ),
+                if (_notifications.isNotEmpty)
+                  Positioned(
+                    top: 1,
+                    right: 1,
+                    child: Container(
+                      width: 9,
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: navBarBgColor, width: 1.5),
+                      ),
                     ),
                   ),
-                  if (_notifications.isNotEmpty)
-                    Positioned(
-                      top: 1,
-                      right: 1,
-                      child: Container(
-                        width: 9,
-                        height: 9,
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Padding(
+            padding: const EdgeInsets.only(right: 16.0),
+            child: ValueListenableBuilder<Map<String, dynamic>>(
+              valueListenable: UserProfileManager.profileNotifier,
+              builder: (context, profile, _) {
+                final avatarUrl = profile['avatar_url']?.toString() ??
+                    'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150';
+                return InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const ProfilePage()),
+                    );
+                  },
+                  child: Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(2),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFEF4444),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: activeTealColor, width: 2),
+                        ),
+                        child: CircleAvatar(
+                          radius: 17,
+                          backgroundImage: NetworkImage(avatarUrl),
+                          onBackgroundImageError: (_, _) {},
+                        ),
+                      ),
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981),
                           shape: BoxShape.circle,
                           border: Border.all(color: navBarBgColor, width: 1.5),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const ProfilePage()),
+                    ],
+                  ),
                 );
               },
-              child: Stack(
-                alignment: Alignment.bottomRight,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: activeTealColor, width: 2),
-                    ),
-                    child: const CircleAvatar(
-                      radius: 17,
-                      backgroundImage: NetworkImage(
-                        'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150',
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: _hasPunchedInToday && !_hasPunchedOutToday
-                          ? const Color(0xFF10B981)
-                          : const Color(0xFF94A3B8),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: navBarBgColor, width: 1.5),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],
@@ -644,6 +561,33 @@ class _HomePageState extends State<HomePage> {
                         );
                       },
                     ),
+                    const Divider(color: Color(0xFF1E4B7A), height: 20),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      child: Text('LOGISTICS & HR OPS', style: TextStyle(color: Color(0xFF8BA6C8), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+                    ),
+                    _drawerItem(
+                      Icons.how_to_reg_rounded,
+                      'Attendance Oversight',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const AttendanceDetailPage()),
+                        );
+                      },
+                    ),
+                    _drawerItem(
+                      Icons.payments_outlined,
+                      'Payroll Command Center',
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (context) => const PayrollPage()),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -651,7 +595,7 @@ class _HomePageState extends State<HomePage> {
                 leading: const Icon(Icons.exit_to_app, color: Colors.redAccent),
                 title: const Text('Log Out', style: TextStyle(color: Colors.redAccent, fontSize: 14)),
                 onTap: () {
-                  Navigator.pop(context); // Close the drawer first
+                  Navigator.pop(context);
                   LogoutDialog.show(
                     context,
                     onConfirmLogout: () {
@@ -667,21 +611,14 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
-      body: Column(
-        children: [
-          _buildAttendanceHeaderBar(),
-          Expanded(
-            child: IndexedStack(
-              index: _currentBottomNavIndex,
-              children: const [
-                DashboardView(),
-                AnalyticsView(),
-                UTMView(),
-                AccountView(),
-                CampaignView(),
-              ],
-            ),
-          ),
+      body: IndexedStack(
+        index: _currentBottomNavIndex,
+        children: const [
+          DashboardView(),
+          AnalyticsView(),
+          UTMView(),
+          AccountView(),
+          CampaignView(),
         ],
       ),
       bottomNavigationBar: Container(
@@ -711,93 +648,6 @@ class _HomePageState extends State<HomePage> {
             BottomNavigationBarItem(icon: Icon(Icons.campaign_outlined), activeIcon: Icon(Icons.campaign_rounded), label: 'Campaign'),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildAttendanceHeaderBar() {
-    String buttonText = 'Punch In';
-    Color buttonColor = const Color(0xFF0D9488);
-    bool isButtonEnabled = true;
-
-    if (_hasPunchedInToday && !_hasPunchedOutToday) {
-      buttonText = 'Punch Out';
-      buttonColor = const Color(0xFFDC2626);
-    } else if (_hasPunchedInToday && _hasPunchedOutToday) {
-      buttonText = 'Completed Today';
-      buttonColor = const Color(0xFF64748B);
-      isButtonEnabled = false;
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: const BoxDecoration(
-        color: Color(0xFFF1F6FE),
-        border: Border(bottom: BorderSide(color: Color(0xFFD4E4FC))),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Expanded(
-            child: _lastAction != null
-                ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      _lastAction == 'Punch In' ? Icons.login_rounded : Icons.logout_rounded,
-                      size: 14,
-                      color: _lastAction == 'Punch In' ? const Color(0xFF0D9488) : const Color(0xFFEF4444),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '$_lastAction: $_attendanceTime',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: _lastAction == 'Punch In' ? const Color(0xFF065F46) : const Color(0xFF991B1B),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$_attendanceDate • $_attendanceLocation',
-                  style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            )
-                : const Text(
-              'No attendance marked today',
-              style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
-            ),
-          ),
-          const SizedBox(width: 10),
-          ElevatedButton.icon(
-            onPressed: isButtonEnabled ? _handleAttendanceToggle : null,
-            icon: Icon(
-              _hasPunchedInToday ? Icons.fingerprint_rounded : Icons.camera_alt_rounded,
-              size: 16,
-            ),
-            label: Text(
-              buttonText,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: buttonColor,
-              foregroundColor: Colors.white,
-              disabledBackgroundColor: const Color(0xFFCBD5E1),
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-          ),
-        ],
       ),
     );
   }

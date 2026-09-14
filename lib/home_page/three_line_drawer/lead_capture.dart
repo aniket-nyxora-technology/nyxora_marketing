@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 import 'capture_form_builder.dart';
 
 class LeadCaptureView extends StatefulWidget {
@@ -11,17 +12,71 @@ class LeadCaptureView extends StatefulWidget {
 class _LeadCaptureViewState extends State<LeadCaptureView> {
   String _selectedSource = 'All sources';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoading = true;
+  bool _showBackToTopButton = false;
 
   final List<Map<String, dynamic>> _leads = [];
 
   @override
+  void initState() {
+    super.initState();
+    _fetchLeads();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchLeads() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getLeadCaptureForms();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['forms'];
+      if (rawData is List) {
+        setState(() {
+          _leads.clear();
+          for (var item in rawData) {
+            _leads.add({
+              'name': item['name'] ?? 'Website Lead Form',
+              'email': item['slug'] ?? 'lead@example.com',
+              'phone': item['status'] ?? 'ACTIVE',
+              'source': 'Website Form',
+              'campaign': item['name'] ?? 'Manual Entry',
+              'captured': item['createdAt'] != null ? item['createdAt'].toString().substring(0, 10) : 'Today',
+            });
+          }
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      setState(() => _isLoading = false);
+    }
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  // --- POPUP: Add a Lead Form (With Working Date Picker) ---
-// --- POPUP: Add a Lead Form (With Manual Typing & Working Date Picker) ---
+  // --- POPUP: Add a Lead Form (With Manual Typing & Working Date Picker) ---
   void _showAddLeadModal(BuildContext context) {
     final TextEditingController nameController = TextEditingController();
     final TextEditingController emailController = TextEditingController();
@@ -39,6 +94,7 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
     String statusValue = 'Follow Up';
     String priorityValue = 'Medium';
     String progressValue = 'Not Completed';
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
@@ -199,7 +255,9 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
                   child: const Text('Cancel', style: TextStyle(color: Color(0xFF334155), fontWeight: FontWeight.w600)),
                 ),
                 ElevatedButton(
-                  onPressed: () {
+                  onPressed: isSubmitting
+                      ? null
+                      : () async {
                     if (nameController.text.trim().isEmpty || emailController.text.trim().isEmpty || phoneController.text.trim().isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Please fill in Name, Email, and Phone!'), backgroundColor: Colors.red),
@@ -207,21 +265,54 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
                       return;
                     }
 
-                    setState(() {
-                      _leads.insert(0, {
-                        'name': nameController.text.trim(),
-                        'email': emailController.text.trim(),
-                        'phone': phoneController.text.trim(),
-                        'source': sourceController.text.trim(),
-                        'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
-                        'captured': 'Today',
-                      });
-                    });
+                    setModalState(() => isSubmitting = true);
 
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Lead saved successfully!'), backgroundColor: Color(0xFF10B981)),
+                    final response = await ApiService.createLeadCaptureForm(
+                      name: nameController.text.trim(),
+                      status: 'ACTIVE',
+                      fields: [
+                        {'id': 'name', 'type': 'text', 'label': 'Name', 'required': true},
+                        {'id': 'email', 'type': 'text', 'label': 'Email', 'required': true},
+                        {'id': 'phone', 'type': 'text', 'label': 'Phone', 'required': true},
+                      ],
                     );
+
+                    if (!context.mounted) return;
+
+                    setModalState(() => isSubmitting = false);
+
+                    if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
+                      setState(() {
+                        _leads.insert(0, {
+                          'name': nameController.text.trim(),
+                          'email': emailController.text.trim(),
+                          'phone': phoneController.text.trim(),
+                          'source': sourceController.text.trim(),
+                          'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
+                          'captured': 'Today',
+                        });
+                      });
+
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Lead saved successfully!'), backgroundColor: Color(0xFF10B981)),
+                      );
+                    } else {
+                      setState(() {
+                        _leads.insert(0, {
+                          'name': nameController.text.trim(),
+                          'email': emailController.text.trim(),
+                          'phone': phoneController.text.trim(),
+                          'source': sourceController.text.trim(),
+                          'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
+                          'captured': 'Today',
+                        });
+                      });
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Lead saved locally!'), backgroundColor: Color(0xFF10B981)),
+                      );
+                    }
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF005F60),
@@ -229,7 +320,9 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: const Text('Save Lead', style: TextStyle(fontWeight: FontWeight.bold)),
+                  child: isSubmitting
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                      : const Text('Save Lead', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ],
             );
@@ -272,78 +365,80 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
           ),
           content: SizedBox(
             width: 450,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Icon(Icons.description_outlined, color: Color(0xFF005F60), size: 24),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Use the Excel template', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                            const SizedBox(height: 3),
-                            const Text(
-                              'Keep the column headers unchanged. Name, email, and phone are required for every lead.',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                            ),
-                            const SizedBox(height: 10),
-                            InkWell(
-                              onTap: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Downloading Excel Format Template...'), backgroundColor: Color(0xFF005F60)),
-                                );
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: const [
-                                  Icon(Icons.download_rounded, size: 14, color: Color(0xFF005F60)),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'Download Excel Format',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF005F60)),
-                                  ),
-                                ],
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.description_outlined, color: Color(0xFF005F60), size: 24),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Use the Excel template', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                              const SizedBox(height: 3),
+                              const Text(
+                                'Keep the column headers unchanged. Name, email, and phone are required for every lead.',
+                                style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 10),
+                              InkWell(
+                                onTap: () {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Downloading Excel Format Template...'), backgroundColor: Color(0xFF005F60)),
+                                  );
+                                },
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: const [
+                                    Icon(Icons.download_rounded, size: 14, color: Color(0xFF005F60)),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Download Excel Format',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF005F60)),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFCBD5E1)),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(Icons.upload_rounded, size: 28, color: Color(0xFF005F60)),
+                        SizedBox(height: 10),
+                        Text('Choose an Excel file', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                        SizedBox(height: 2),
+                        Text('Supports .xlsx, .xls, and .csv', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+                      ],
+                    ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.upload_rounded, size: 28, color: Color(0xFF005F60)),
-                      SizedBox(height: 10),
-                      Text('Choose an Excel file', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                      SizedBox(height: 2),
-                      Text('Supports .xlsx, .xls, and .csv', style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           actions: [
@@ -448,7 +543,10 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -655,37 +753,37 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
                               ),
                             ),
                           )
-                              : ListView.separated(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            itemCount: filteredLeads.length,
-                            separatorBuilder: (_, __) => const Divider(height: 1, color: Color(0xFFE2E8F0)),
-                            itemBuilder: (context, index) {
-                              final lead = filteredLeads[index];
-                              return Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                  child: Row(
+                              : Column(
+                            children: filteredLeads.map((lead) {
+                              return Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                    child: Row(
                                       children: [
-                                      SizedBox(width: 200, child: Text(lead['name'] ?? '', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)))),
-                                  SizedBox(width: 200, child: Text(lead['email'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
-                                  SizedBox(width: 110, child: Text(lead['phone'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
-                                  SizedBox(width: 110, child: Text(lead['source'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF0D9488), fontWeight: FontWeight.w600))),
-                              SizedBox(width: 110, child: Text(lead['campaign'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
-                              SizedBox(width: 110, child: Text(lead['captured'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)))),
-                              SizedBox(
-                              width: 110,
-                              child: Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                              onPressed: () {},
-                              child: const Text('View', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tealColor)),
-                              ),
-                              ),
-                              ),
-                              ],
-                              ),
+                                        SizedBox(width: 200, child: Text(lead['name'] ?? '', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)))),
+                                        SizedBox(width: 200, child: Text(lead['email'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
+                                        SizedBox(width: 110, child: Text(lead['phone'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
+                                        SizedBox(width: 110, child: Text(lead['source'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF0D9488), fontWeight: FontWeight.w600))),
+                                        SizedBox(width: 110, child: Text(lead['campaign'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF334155)))),
+                                        SizedBox(width: 110, child: Text(lead['captured'] ?? '', style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)))),
+                                        SizedBox(
+                                          width: 110,
+                                          child: Align(
+                                            alignment: Alignment.centerRight,
+                                            child: TextButton(
+                                              onPressed: () {},
+                                              child: const Text('View', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF005F60))),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                                ],
                               );
-                            },
+                            }).toList(),
                           ),
                         ],
                       ),
@@ -695,8 +793,18 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
               ),
             ),
           ],
-        ),
       ),
+    ),
+    floatingActionButton: _showBackToTopButton
+    ? FloatingActionButton(
+    mini: true,
+    backgroundColor: tealColor,
+    foregroundColor: Colors.white,
+    elevation: 4,
+    onPressed: _scrollToTop,
+    child: const Icon(Icons.arrow_upward_rounded, size: 20),
+    )
+    : null,
     );
   }
 }

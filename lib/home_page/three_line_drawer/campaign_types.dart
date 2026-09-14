@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/api_service.dart';
 
 class CampaignTypesView extends StatefulWidget {
   const CampaignTypesView({super.key});
@@ -11,23 +12,79 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
   String _selectedCategory = 'All categories';
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  bool _isLoading = true;
+  bool _showBackToTopButton = false;
 
-  final List<Map<String, String>> _campaignTypes = [
-    {'category': 'ORGANIC', 'name': 'Blog'},
-    {'category': 'ORGANIC', 'name': 'Community'},
-    {'category': 'ORGANIC', 'name': 'SEO'},
-    {'category': 'DIRECT', 'name': 'Email'},
-    {'category': 'DIRECT', 'name': 'SMS'},
-    {'category': 'DIRECT', 'name': 'WhatsApp'},
-    {'category': 'OFFLINE', 'name': 'Events'},
-    {'category': 'OFFLINE', 'name': 'Exhibitions'},
-    {'category': 'OFFLINE', 'name': 'Outdoor'},
-    {'category': 'OFFLINE', 'name': 'Print'},
-  ];
+  List<Map<String, String>> _campaignTypes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchCampaignTypes();
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
+  }
+
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  void _fetchCampaignTypes() async {
+    setState(() => _isLoading = true);
+    final response = await ApiService.getCampaignTypes();
+
+    if (response != null && response['success'] == true) {
+      final dynamic rawData = response['data'] ?? response['campaignTypes'];
+      if (rawData is List) {
+        setState(() {
+          _campaignTypes = rawData.map<Map<String, String>>((item) {
+            final String rawCategory = item['category']?.toString().toUpperCase() ?? 'PAID';
+            final String categoryVal = ['PAID', 'ORGANIC', 'DIRECT', 'OFFLINE'].contains(rawCategory) ? rawCategory : 'PAID';
+            return {
+              'category': categoryVal,
+              'name': item['name'] ?? 'Campaign Type',
+            };
+          }).toList();
+          _isLoading = false;
+        });
+      } else {
+        setState(() => _isLoading = false);
+      }
+    } else {
+      // Fallback default list if API fails or returns unauthorized in test environment
+      setState(() {
+        _campaignTypes = [
+          {'category': 'ORGANIC', 'name': 'Blog'},
+          {'category': 'ORGANIC', 'name': 'Community'},
+          {'category': 'ORGANIC', 'name': 'SEO'},
+          {'category': 'DIRECT', 'name': 'Email'},
+          {'category': 'DIRECT', 'name': 'SMS'},
+          {'category': 'DIRECT', 'name': 'WhatsApp'},
+          {'category': 'OFFLINE', 'name': 'Events'},
+          {'category': 'OFFLINE', 'name': 'Exhibitions'},
+          {'category': 'OFFLINE', 'name': 'Outdoor'},
+          {'category': 'OFFLINE', 'name': 'Print'},
+        ];
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -35,6 +92,7 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
   void _openAddCampaignTypeModal() {
     final nameController = TextEditingController();
     String selectedCategory = 'PAID';
+    bool isSubmitting = false;
 
     showDialog(
       context: context,
@@ -128,16 +186,48 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
                           ),
                           const SizedBox(width: 12),
                           ElevatedButton(
-                            onPressed: () {
-                              if (nameController.text.trim().isNotEmpty) {
+                            onPressed: isSubmitting
+                                ? null
+                                : () async {
+                              final nameText = nameController.text.trim();
+                              if (nameText.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Please enter campaign type name!'), backgroundColor: Colors.red),
+                                );
+                                return;
+                              }
+
+                              setDialogState(() => isSubmitting = true);
+
+                              final generatedCode = '${selectedCategory}_${nameText.toUpperCase().replaceAll(' ', '_')}';
+                              final response = await ApiService.createCampaignType(
+                                name: nameText,
+                                code: generatedCode,
+                                category: selectedCategory,
+                              );
+
+                              if (!context.mounted) return;
+
+                              setDialogState(() => isSubmitting = false);
+
+                              if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
                                 setState(() {
                                   _campaignTypes.add({
                                     'category': selectedCategory,
-                                    'name': nameController.text.trim(),
+                                    'name': nameText,
                                   });
                                 });
+
+                                Navigator.pop(dialogContext);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Campaign type created successfully!'), backgroundColor: Color(0xFF10B981)),
+                                );
+                              } else {
+                                final errorMsg = response != null && response['message'] != null ? response['message'] : 'Failed to create campaign type.';
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
+                                );
                               }
-                              Navigator.pop(dialogContext);
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF005F60),
@@ -146,7 +236,9 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
-                            child: const Text('Save type', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                            child: isSubmitting
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                : const Text('Save type', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ),
@@ -382,12 +474,14 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: SingleChildScrollView(
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
+          : SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 20.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Breadcrumb, Header & Action Button
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -446,8 +540,6 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
               ],
             ),
             const SizedBox(height: 20),
-
-            // 2. Filter Bar Card
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -486,8 +578,6 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
               ),
             ),
             const SizedBox(height: 20),
-
-            // 3. Grid of Category Cards (Paid, Organic, Direct, Offline)
             LayoutBuilder(
               builder: (context, constraints) {
                 final isTwoColumn = constraints.maxWidth >= 700;
@@ -526,6 +616,16 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
           ],
         ),
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: tealColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 
@@ -564,7 +664,7 @@ class _CampaignTypesViewState extends State<CampaignTypesView> {
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final entry = items[index];
                 final itemName = entry['name'] as String;

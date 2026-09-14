@@ -10,10 +10,12 @@ class MarketingUsersView extends StatefulWidget {
 class _MarketingUsersViewState extends State<MarketingUsersView>
     with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   late final AnimationController _rotationController;
 
   bool _isSyncing = false;
   String _syncStatusText = 'Synced';
+  bool _showBackToTopButton = false;
 
   String _selectedStatus = 'All Status';
   String _selectedDepartment = 'All Department';
@@ -21,7 +23,7 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
   String _selectedEmployment = 'All Employment';
   String _selectedRole = 'All Role';
 
-  List<Map<String, dynamic>> _marketingUsers = [
+  final List<Map<String, dynamic>> _marketingUsers = [
     {
       'name': 'Aarav Sharma',
       'id': 'EMP-1042',
@@ -76,6 +78,14 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
       vsync: this,
       duration: const Duration(milliseconds: 900),
     );
+    _scrollController.addListener(() {
+      bool show = _scrollController.offset > 100;
+      if (show != _showBackToTopButton) {
+        setState(() {
+          _showBackToTopButton = show;
+        });
+      }
+    });
   }
 
   Future<void> _handleRefresh() async {
@@ -120,10 +130,19 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
     });
   }
 
+  void _scrollToTop() {
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 500),
+      curve: Curves.easeInOut,
+    );
+  }
+
   @override
   void dispose() {
     _rotationController.dispose();
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -166,6 +185,7 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
         ),
       ),
       body: SingleChildScrollView(
+        controller: _scrollController,
         padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -468,7 +488,7 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: filteredUsers.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 14),
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
                 itemBuilder: (context, index) {
                   final user = filteredUsers[index];
                   final bool isActive = user['status'] == 'Active';
@@ -492,7 +512,6 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Card Top: Full-Face Avatar Photo, Name, ID, Role & Status
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -570,8 +589,6 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
                         const SizedBox(height: 14),
                         const Divider(height: 1, color: Color(0xFFE2E8F0)),
                         const SizedBox(height: 14),
-
-                        // Section 1: Organization & Employment
                         _buildSectionHeader('ORGANIZATION & EMPLOYMENT'),
                         const SizedBox(height: 8),
                         Wrap(
@@ -584,8 +601,6 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
                           ],
                         ),
                         const SizedBox(height: 14),
-
-                        // Section 2: Contact Details
                         _buildSectionHeader('CONTACT INFORMATION'),
                         const SizedBox(height: 8),
                         Wrap(
@@ -597,8 +612,6 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
                           ],
                         ),
                         const SizedBox(height: 14),
-
-                        // Section 3: Salary & Compliance Documents
                         _buildSectionHeader('COMPENSATION & DOCUMENTS'),
                         const SizedBox(height: 8),
                         Wrap(
@@ -639,6 +652,16 @@ class _MarketingUsersViewState extends State<MarketingUsersView>
           ],
         ),
       ),
+      floatingActionButton: _showBackToTopButton
+          ? FloatingActionButton(
+        mini: true,
+        backgroundColor: tealColor,
+        foregroundColor: Colors.white,
+        elevation: 4,
+        onPressed: _scrollToTop,
+        child: const Icon(Icons.arrow_upward_rounded, size: 20),
+      )
+          : null,
     );
   }
 
