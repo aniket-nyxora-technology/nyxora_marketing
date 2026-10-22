@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:bazaar_flow/services/api_service.dart';
 import 'package:bazaar_flow/home_page/account.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
 
 class WhatsAppMarketingView extends StatefulWidget {
   const WhatsAppMarketingView({super.key});
@@ -10,6 +11,7 @@ class WhatsAppMarketingView extends StatefulWidget {
 }
 
 class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
+  final NyxoraMarketingApiService _whatsappApi = NyxoraMarketingApiService();
   final bool _showUnauthorizedBanner = false;
   bool _isLoading = true;
   bool _showBackToTopButton = false;
@@ -18,7 +20,7 @@ class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
 
   // Dynamic state records
   List<Map<String, dynamic>> _campaigns = [];
-  final List<Map<String, dynamic>> _configuredWhatsAppSystems = [
+  List<Map<String, dynamic>> _configuredWhatsAppSystems = [
     {
       'name': 'Nyxora WhatsApp Cloud',
       'phoneId': '105948273615243',
@@ -26,7 +28,7 @@ class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
       'status': 'Active',
     },
   ];
-  final List<Map<String, dynamic>> _approvedTemplates = [
+  List<Map<String, dynamic>> _approvedTemplates = [
     {
       'name': 'PROMOTIONS',
       'category': 'PROMOTIONS',
@@ -64,7 +66,7 @@ class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
   @override
   void initState() {
     super.initState();
-    _fetchWhatsappCampaigns();
+    _fetchWhatsappData();
     _fetchUserAccounts();
     _scrollController.addListener(() {
       bool show = _scrollController.offset > 100;
@@ -88,6 +90,31 @@ class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
       duration: const Duration(milliseconds: 500),
       curve: Curves.easeInOut,
     );
+  }
+
+  List<Map<String, dynamic>> _whatsappRows(Map<String, dynamic> response) {
+    dynamic data = response['data'] ?? response['items'] ?? response;
+    if (data is Map) {
+      for (final key in const [
+        'campaigns',
+        'providers',
+        'templates',
+        'items',
+        'records',
+      ]) {
+        if (data[key] is List) {
+          data = data[key];
+          break;
+        }
+      }
+    }
+    if (data is List) {
+      return data.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    }
+    if (data is Map && data.isNotEmpty && data['id'] != null) {
+      return [Map<String, dynamic>.from(data)];
+    }
+    return [];
   }
 
   void _fetchUserAccounts() async {
@@ -118,52 +145,73 @@ class _WhatsAppMarketingViewState extends State<WhatsAppMarketingView> {
     } catch (_) {}
   }
 
-  void _fetchWhatsappCampaigns() async {
+  void _fetchWhatsappData() async {
     setState(() => _isLoading = true);
-    final response = await ApiService.getWhatsappCampaigns();
+    try {
+      final responses = await Future.wait([
+        _whatsappApi.getWhatsappCampaigns(),
+        _whatsappApi.getWhatsappProviders(includeInactive: true),
+        _whatsappApi.getWhatsappTemplates(includeInactive: true),
+      ]);
 
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['campaigns'];
-      if (rawData is List) {
-        setState(() {
-          _campaigns = rawData.map<Map<String, dynamic>>((item) {
-            return {
-              'name': item['name'] ?? item['title'] ?? 'WhatsApp Campaign',
-              'sender': item['sender'] ?? 'Default',
-              'system': item['system'] ?? 'Nyxora WhatsApp Cloud',
-              'account': item['account'] ?? 'Nyxora',
-              'template': item['message'] ?? item['template'] ?? 'PROMOTIONS',
-              'category': item['category'] ?? 'PROMOTIONS',
-              'status': item['status'] ?? 'Draft',
-              'sent': item['sent'] ?? 0,
-              'delivered': item['delivered'] ?? 0,
-              'failed': item['failed'] ?? 0,
-            };
-          }).toList();
-          _isLoading = false;
-        });
-      } else {
-        setState(() => _isLoading = false);
-      }
-    } else {
-      // Fallback default list if API fails or returns unauthorized in test environment
+      if (!mounted) return;
+
       setState(() {
-        _campaigns = [
-          {
-            'name': 'WhatsApp Exclusive Discount',
-            'sender': '+919876543210',
-            'system': 'Nyxora WhatsApp Cloud',
-            'account': 'Nyxora',
-            'template': 'PROMOTIONS',
-            'category': 'PROMOTIONS',
-            'status': 'Draft',
-            'sent': 0,
-            'delivered': 0,
-            'failed': 0,
-          },
-        ];
+        if (responses[0]['success'] == true) {
+          final rows = _whatsappRows(responses[0]);
+          if (rows.isNotEmpty) {
+            _campaigns = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? item['title'] ?? 'WhatsApp Campaign',
+                'sender': item['sender'] ?? 'Default',
+                'system': item['provider'] is Map ? item['provider']['name'] : (item['system'] ?? 'Nyxora WhatsApp Cloud'),
+                'account': item['account'] ?? 'Nyxora',
+                'template': item['template'] is Map ? item['template']['name'] : (item['template'] ?? 'PROMOTIONS'),
+                'category': item['category'] ?? 'PROMOTIONS',
+                'status': item['status'] ?? 'Draft',
+                'sent': item['sent'] ?? 0,
+                'delivered': item['delivered'] ?? 0,
+                'failed': item['failed'] ?? 0,
+              };
+            }).toList();
+          }
+        }
+
+        if (responses[1]['success'] == true) {
+          final rows = _whatsappRows(responses[1]);
+          if (rows.isNotEmpty) {
+            _configuredWhatsAppSystems = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? 'WhatsApp Provider',
+                'phoneId': item['phoneNumberId'] ?? item['phoneId'] ?? '—',
+                'account': item['account'] is Map ? item['account']['name'] : (item['account'] ?? 'Nyxora'),
+                'status': item['active'] == false ? 'Inactive' : 'Active',
+              };
+            }).toList();
+          }
+        }
+
+        if (responses[2]['success'] == true) {
+          final rows = _whatsappRows(responses[2]);
+          if (rows.isNotEmpty) {
+            _approvedTemplates = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? 'TEMPLATE',
+                'category': item['category'] ?? 'PROMOTIONS',
+                'body': item['body'] ?? '',
+                'config': item['providerName'] ?? item['config'] ?? 'Nyxora WhatsApp Cloud',
+              };
+            }).toList();
+          }
+        }
+
         _isLoading = false;
       });
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

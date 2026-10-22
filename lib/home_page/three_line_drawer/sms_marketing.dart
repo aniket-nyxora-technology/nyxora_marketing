@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:bazaar_flow/services/api_service.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
 
 class SMSMarketingView extends StatefulWidget {
   const SMSMarketingView({super.key});
@@ -9,6 +10,7 @@ class SMSMarketingView extends StatefulWidget {
 }
 
 class _SMSMarketingViewState extends State<SMSMarketingView> {
+  final NyxoraMarketingApiService _smsApi = NyxoraMarketingApiService();
   final bool _showUnauthorizedBanner = false;
   bool _isLoading = true;
   bool _showBackToTopButton = false;
@@ -17,14 +19,14 @@ class _SMSMarketingViewState extends State<SMSMarketingView> {
 
   // Dynamic state records
   List<Map<String, dynamic>> _campaigns = [];
-  final List<Map<String, dynamic>> _smsConfigurations = [];
-  final List<Map<String, dynamic>> _smsAudiences = [];
-  final List<Map<String, dynamic>> _smsTemplates = [];
+  List<Map<String, dynamic>> _smsConfigurations = [];
+  List<Map<String, dynamic>> _smsAudiences = [];
+  List<Map<String, dynamic>> _smsTemplates = [];
 
   @override
   void initState() {
     super.initState();
-    _fetchSmsCampaigns();
+    _fetchSmsData();
     _scrollController.addListener(() {
       bool show = _scrollController.offset > 100;
       if (show != _showBackToTopButton) {
@@ -49,48 +51,116 @@ class _SMSMarketingViewState extends State<SMSMarketingView> {
     );
   }
 
-  void _fetchSmsCampaigns() async {
-    setState(() => _isLoading = true);
-    final response = await ApiService.getSmsCampaigns();
-
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['campaigns'];
-      if (rawData is List) {
-        setState(() {
-          _campaigns = rawData.map<Map<String, dynamic>>((item) {
-            return {
-              'name': item['name'] ?? item['title'] ?? 'SMS Campaign',
-              'config': item['config'] ?? 'Default',
-              'audience': item['audience'] ?? 'All',
-              'template': item['message'] ?? item['template'] ?? 'N/A',
-              'schedule': item['schedule'] ?? 'Immediate',
-              'status': item['status'] ?? 'Draft',
-              'sent': item['sent'] ?? 0,
-              'delivered': item['delivered'] ?? 0,
-            };
-          }).toList();
-          _isLoading = false;
-        });
-      } else {
-        setState(() => _isLoading = false);
+  List<Map<String, dynamic>> _smsRows(Map<String, dynamic> response) {
+    dynamic data = response['data'] ?? response['items'] ?? response;
+    if (data is Map) {
+      for (final key in const [
+        'campaigns',
+        'providers',
+        'resources',
+        'audiences',
+        'templates',
+        'items',
+        'records',
+      ]) {
+        if (data[key] is List) {
+          data = data[key];
+          break;
+        }
       }
-    } else {
-      // Fallback default list if API fails or returns unauthorized in test environment
+    }
+    if (data is List) {
+      return data.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    }
+    if (data is Map && data.isNotEmpty && data['id'] != null) {
+      return [Map<String, dynamic>.from(data)];
+    }
+    return [];
+  }
+
+  void _fetchSmsData() async {
+    setState(() => _isLoading = true);
+    try {
+      final responses = await Future.wait([
+        _smsApi.getSmsCampaigns(),
+        _smsApi.getSmsProviders(includeInactive: true),
+        _smsApi.getSmsResources(kind: 'audience', includeInactive: true),
+        _smsApi.getSmsResources(kind: 'template', includeInactive: true),
+      ]);
+
+      if (!mounted) return;
+
       setState(() {
-        _campaigns = [
-          {
-            'name': 'Flash Sale Promo Blast',
-            'config': 'Primary SMS Account',
-            'audience': 'Active Customers',
-            'template': 'Get 50% off on all items today only!',
-            'schedule': 'Immediate',
-            'status': 'Draft',
-            'sent': 0,
-            'delivered': 0,
-          },
-        ];
+        if (responses[0]['success'] == true) {
+          final rows = _smsRows(responses[0]);
+          if (rows.isNotEmpty) {
+            _campaigns = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? item['title'] ?? 'SMS Campaign',
+                'config': item['provider'] is Map ? item['provider']['name'] : (item['config'] ?? 'Primary SMS'),
+                'audience': item['audience'] is Map ? item['audience']['name'] : (item['audience'] ?? 'Active Customers'),
+                'template': item['template'] is Map ? item['template']['name'] : (item['template'] ?? 'N/A'),
+                'schedule': item['scheduledAt'] ?? 'Immediate',
+                'status': item['status'] ?? 'Draft',
+                'sent': item['sent'] ?? 0,
+                'delivered': item['delivered'] ?? 0,
+              };
+            }).toList();
+          }
+        }
+
+        if (responses[1]['success'] == true) {
+          final rows = _smsRows(responses[1]);
+          if (rows.isNotEmpty) {
+            _smsConfigurations = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? 'SMS Provider',
+                'sender': item['sender'] ?? 'NYXORA',
+                'account': item['account'] is Map ? item['account']['name'] : (item['account'] ?? 'Nyxora'),
+                'status': item['active'] == false ? 'Inactive' : 'Active',
+              };
+            }).toList();
+          }
+        }
+
+        if (responses[2]['success'] == true) {
+          final rows = _smsRows(responses[2]);
+          if (rows.isNotEmpty) {
+            _smsAudiences = rows.map((item) {
+              final recs = item['recipients'];
+              final recCount = recs is List ? recs.length : 0;
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? 'Audience',
+                'config': item['provider'] is Map ? item['provider']['name'] : (item['config'] ?? 'Primary SMS'),
+                'numbers': '$recCount Numbers',
+                'status': item['active'] == false ? 'Inactive' : 'Active',
+              };
+            }).toList();
+          }
+        }
+
+        if (responses[3]['success'] == true) {
+          final rows = _smsRows(responses[3]);
+          if (rows.isNotEmpty) {
+            _smsTemplates = rows.map((item) {
+              return {
+                'id': item['id'],
+                'name': item['name'] ?? 'Template',
+                'config': item['provider'] is Map ? item['provider']['name'] : (item['config'] ?? 'Primary SMS'),
+                'message': item['body'] ?? '',
+                'status': item['active'] == false ? 'Inactive' : 'Active',
+              };
+            }).toList();
+          }
+        }
+
         _isLoading = false;
       });
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 

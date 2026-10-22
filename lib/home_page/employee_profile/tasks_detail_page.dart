@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:bazaar_flow/services/api_service.dart';
+
+import 'employee_data_service.dart';
 
 class TasksDetailPage extends StatefulWidget {
   const TasksDetailPage({super.key});
@@ -9,208 +10,358 @@ class TasksDetailPage extends StatefulWidget {
 }
 
 class _TasksDetailPageState extends State<TasksDetailPage> {
-  List<Map<String, dynamic>> _tasksList = [];
-  bool _isLoading = true;
-  int _completedCount = 0;
-  int _pendingCount = 0;
-  bool _showBackToTopButton = false;
-
-  final ScrollController _scrollController = ScrollController();
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchTasks();
-    _scrollController.addListener(() {
-      bool show = _scrollController.offset > 100;
-      if (show != _showBackToTopButton) {
-        setState(() {
-          _showBackToTopButton = show;
-        });
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _scrollToTop() {
-    _scrollController.animateTo(
-      0,
-      duration: const Duration(milliseconds: 500),
-      curve: Curves.easeInOut,
+  Future<void> _createTask() async {
+    final titleController = TextEditingController();
+    final descriptionController = TextEditingController();
+    var priority = 'MEDIUM';
+    final task = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Create task'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleController,
+              decoration: const InputDecoration(labelText: 'Title'),
+            ),
+            TextField(
+              controller: descriptionController,
+              decoration: const InputDecoration(labelText: 'Description'),
+            ),
+            DropdownButtonFormField<String>(
+              value: priority,
+              items: const [
+                DropdownMenuItem(value: 'HIGH', child: Text('High')),
+                DropdownMenuItem(value: 'MEDIUM', child: Text('Medium')),
+                DropdownMenuItem(value: 'LOW', child: Text('Low')),
+              ],
+              onChanged: (value) {
+                if (value != null) priority = value;
+              },
+              decoration: const InputDecoration(labelText: 'Priority'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, {
+              'title': titleController.text.trim(),
+              'description': descriptionController.text.trim(),
+              'priority': priority,
+              'status': 'TODO',
+            }),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    titleController.dispose();
+    descriptionController.dispose();
+    if (task == null) return;
+    if ((task['title'] as String).isEmpty) {
+      _showMessage('Enter a title before creating the task.');
+      return;
+    }
+    final success = await EmployeeDataService.createTask(task);
+    _showMessage(
+      success
+          ? 'Task created.'
+          : EmployeeDataService.apiErrorNotifier.value ??
+                'Task could not be created.',
+      isError: !success,
     );
   }
 
-  void _fetchTasks() async {
-    setState(() => _isLoading = true);
-    final response = await ApiService.getTasks();
+  Future<void> _toggleTask(Map<String, dynamic> task) async {
+    final current = (task['status'] ?? 'TODO').toString().toUpperCase();
+    final success = await EmployeeDataService.updateTaskStatus(
+      task['id'].toString(),
+      current == 'COMPLETED' ? 'TODO' : 'COMPLETED',
+    );
+    _showMessage(
+      success
+          ? 'Task status updated.'
+          : EmployeeDataService.apiErrorNotifier.value ??
+                'Task could not be updated.',
+      isError: !success,
+    );
+  }
 
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['tasks'];
-      if (rawData is List) {
-        int completed = 0;
-        int pending = 0;
-
-        final fetchedTasks = rawData.map<Map<String, dynamic>>((item) {
-          final String title = item['title'] ?? item['name'] ?? 'Task Assignment';
-          final String status = item['status'] ?? 'Pending';
-
-          if (status.toUpperCase() == 'COMPLETED' || status.toUpperCase() == 'DONE') {
-            completed++;
-          } else {
-            pending++;
-          }
-
-          Color statusColor;
-          if (status.toUpperCase() == 'COMPLETED' || status.toUpperCase() == 'DONE') {
-            statusColor = const Color(0xFF10B981);
-          } else if (status.toUpperCase() == 'IN PROGRESS') {
-            statusColor = const Color(0xFF3B82F6);
-          } else {
-            statusColor = const Color(0xFFF97316);
-          }
-
-          return {
-            'title': title,
-            'status': status,
-            'color': statusColor,
-          };
-        }).toList();
-
-        setState(() {
-          _tasksList = fetchedTasks;
-          _completedCount = completed;
-          _pendingCount = pending;
-          _isLoading = false;
-        });
-      } else {
-        setState(() => _isLoading = false);
-      }
-    } else {
-      // Fallback default list if API returns empty or fails in test environment
-      setState(() {
-        _tasksList = [
-          {'title': 'Finalize Q4 Lead Gen Campaign Strategy', 'status': 'Completed', 'color': const Color(0xFF10B981)},
-          {'title': 'Review Google Ads ROAS attribution', 'status': 'Pending review', 'color': const Color(0xFFF97316)},
-          {'title': 'Update landing page dynamic CTA tracking', 'status': 'In progress', 'color': const Color(0xFF3B82F6)},
-        ];
-        _completedCount = 1;
-        _pendingCount = 2;
-        _isLoading = false;
-      });
-    }
+  void _showMessage(String message, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? null : const Color(0xFF10B981),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    const primaryColor = Color(0xFF0F3966);
-
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        backgroundColor: primaryColor,
-        title: const Text('Tasks & Assignments', style: TextStyle(color: Colors.white, fontSize: 16)),
+        backgroundColor: const Color(0xFF0F3966),
+        elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: Colors.white,
+            size: 18,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: primaryColor))
-          : ListView(
-        controller: _scrollController,
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              Expanded(child: _taskCountCard('Completed', _completedCount.toString(), Icons.check_circle_outline_rounded, const Color(0xFF10B981))),
-              const SizedBox(width: 12),
-              Expanded(child: _taskCountCard('Pending', _pendingCount.toString(), Icons.pending_actions_rounded, const Color(0xFFF97316))),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (_tasksList.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 40.0),
-              child: Center(
-                child: Text('No tasks found.', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Tasks & Assignments',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
               ),
-            )
-          else
-            ..._tasksList.map((task) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 8.0),
-                child: _taskItemRow(task['title'], task['status'], task['color']),
-              );
-            }),
-        ],
-      ),
-      floatingActionButton: _showBackToTopButton
-          ? FloatingActionButton(
-        mini: true,
-        backgroundColor: primaryColor,
-        foregroundColor: Colors.white,
-        elevation: 4,
-        onPressed: _scrollToTop,
-        child: const Icon(Icons.arrow_upward_rounded, size: 20),
-      )
-          : null,
-    );
-  }
-
-  Widget _taskCountCard(String title, String count, IconData icon, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(color: color.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
-            child: Icon(icon, color: color, size: 20),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(count, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                Text(title, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-              ],
             ),
-          ),
-        ],
+            Text(
+              'Operational Deliverables',
+              style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _createTask,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('New Task'),
+      ),
+      body: ValueListenableBuilder<List<Map<String, dynamic>>>(
+        valueListenable: EmployeeDataService.tasksNotifier,
+        builder: (context, tasks, _) {
+          final completed = tasks
+              .where(
+                (t) =>
+                    (t['status'] ?? '').toString().toUpperCase() == 'COMPLETED',
+              )
+              .length;
+          final pending = tasks.length - completed;
+
+          return Column(
+            children: [
+              // Summary Counters
+              Container(
+                padding: const EdgeInsets.all(16),
+                color: const Color(0xFF0F3966),
+                child: Row(
+                  children: [
+                    _buildTaskCounter(
+                      'Total Tasks',
+                      tasks.length.toString(),
+                      const Color(0xFF2DD4BF),
+                    ),
+                    const SizedBox(width: 12),
+                    _buildTaskCounter(
+                      'Pending Action',
+                      pending.toString(),
+                      const Color(0xFFF59E0B),
+                    ),
+                    const SizedBox(width: 12),
+                    _buildTaskCounter(
+                      'Completed',
+                      completed.toString(),
+                      const Color(0xFF10B981),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Task List
+              Expanded(
+                child: tasks.isEmpty
+                    ? const Center(child: Text('No assigned tasks available.'))
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(16),
+                        itemCount: tasks.length,
+                        itemBuilder: (context, idx) {
+                          final task = tasks[idx];
+                          final isCompleted =
+                              (task['status'] ?? '').toString().toUpperCase() ==
+                              'COMPLETED';
+                          final priority = task['priority'] ?? 'MEDIUM';
+
+                          Color priorityColor = const Color(0xFF2DD4BF);
+                          if (priority == 'HIGH')
+                            priorityColor = const Color(0xFFEF4444);
+                          if (priority == 'LOW')
+                            priorityColor = const Color(0xFF10B981);
+
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isCompleted
+                                    ? const Color(0xFF10B981)
+                                          .withValues(alpha: 0.3)
+                                    : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                InkWell(
+                                  onTap: () => _toggleTask(task),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Container(
+                                    margin: const EdgeInsets.only(top: 2),
+                                    width: 22,
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                      color: isCompleted
+                                          ? const Color(0xFF10B981)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: isCompleted
+                                            ? const Color(0xFF10B981)
+                                            : const Color(0xFF64748B),
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: isCompleted
+                                        ? const Icon(
+                                            Icons.check,
+                                            size: 14,
+                                            color: Colors.white,
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        task['title'] ?? '',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.bold,
+                                          color: isCompleted
+                                              ? const Color(0xFF64748B)
+                                              : const Color(0xFF0F172A),
+                                          decoration: isCompleted
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: priorityColor.withValues(
+                                                alpha: 0.15,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              '$priority PRIORITY',
+                                              style: TextStyle(
+                                                color: priorityColor,
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            task['category'] ?? '',
+                                            style: const TextStyle(
+                                              color: Color(0xFF64748B),
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.access_time_rounded,
+                                            size: 12,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            'Due: ${task['dueDate']}',
+                                            style: const TextStyle(
+                                              color: Color(0xFF64748B),
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _taskItemRow(String title, String status, Color statusColor) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.radio_button_checked, size: 16, color: statusColor),
-          const SizedBox(width: 12),
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Color(0xFF334155)))),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(color: statusColor.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-            child: Text(status, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: statusColor)),
-          ),
-        ],
+  Widget _buildTaskCounter(String label, String count, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          children: [
+            Text(
+              count,
+              style: TextStyle(
+                color: color,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xFF64748B),
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1030,6 +1030,7 @@ import 'package:bazaar_flow/services/api_service.dart';
 import 'package:bazaar_flow/services/location_service.dart';
 import 'package:bazaar_flow/attendance/face_scanner_screen.dart';
 import 'package:bazaar_flow/home_page/employee_profile/attendance_detail_page.dart';
+import 'package:bazaar_flow/home_page/attendance_service.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1117,6 +1118,7 @@ class _DashboardViewState extends State<DashboardView> {
   bool _showBackToTopButton = false;
 
   // Attendance State & Daily Lock flags
+  final AttendanceService _attendanceService = AttendanceService();
   bool _hasPunchedInToday = false;
   bool _hasPunchedOutToday = false;
   String? _lastAction;
@@ -1124,10 +1126,10 @@ class _DashboardViewState extends State<DashboardView> {
   String? _attendanceDate;
   String? _attendanceLocation;
 
-
   @override
   void initState() {
     super.initState();
+    _attendanceService.addListener(_syncAttendanceStateFromService);
     _loadDashboardData();
     _loadAttendanceState();
     _scrollController.addListener(() {
@@ -1140,6 +1142,40 @@ class _DashboardViewState extends State<DashboardView> {
     });
   }
 
+  void _syncAttendanceStateFromService() {
+    if (!mounted) return;
+    final hasPunchedOutToday = _attendanceService.isShiftCompletedLocked;
+    final hasPunchedInToday =
+        _attendanceService.isPunchedIn || hasPunchedOutToday;
+    final lastAction = hasPunchedOutToday
+        ? 'Punch Out'
+        : hasPunchedInToday
+        ? 'Punch In'
+        : null;
+
+    final String serviceLoc = _attendanceService.currentAddress;
+    if (serviceLoc.isNotEmpty &&
+        serviceLoc != 'Fetching GPS location...' &&
+        serviceLoc != 'null') {
+      _attendanceLocation = serviceLoc;
+    }
+
+    if (_attendanceService.punchInFormattedTime != '--:--') {
+      _attendanceTime = _attendanceService.punchInFormattedTime;
+    }
+
+    setState(() {
+      _hasPunchedInToday = hasPunchedInToday;
+      _hasPunchedOutToday = hasPunchedOutToday;
+      _lastAction = lastAction;
+      if (!hasPunchedInToday) {
+        _attendanceTime = null;
+        _attendanceDate = null;
+        _attendanceLocation = null;
+      }
+    });
+  }
+
   Future<void> _saveAttendanceState() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -1148,66 +1184,83 @@ class _DashboardViewState extends State<DashboardView> {
       await prefs.setString('att_date_key', todayKey);
       await prefs.setBool('att_punched_in', _hasPunchedInToday);
       await prefs.setBool('att_punched_out', _hasPunchedOutToday);
-      if (_lastAction != null) await prefs.setString('att_last_action', _lastAction!);
-      if (_attendanceTime != null) await prefs.setString('att_time', _attendanceTime!);
-      if (_attendanceDate != null) await prefs.setString('att_date', _attendanceDate!);
-      if (_attendanceLocation != null) await prefs.setString('att_loc', _attendanceLocation!);
+      if (_lastAction != null) {
+        await prefs.setString('att_last_action', _lastAction!);
+      }
+      if (_attendanceTime != null) {
+        await prefs.setString('att_time', _attendanceTime!);
+      }
+      if (_attendanceDate != null) {
+        await prefs.setString('att_date', _attendanceDate!);
+      }
+      if (_attendanceLocation != null) {
+        await prefs.setString('att_loc', _attendanceLocation!);
+      }
     } catch (_) {}
   }
 
   Future<void> _loadAttendanceState() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final now = DateTime.now();
-      final todayKey = '${now.year}-${now.month}-${now.day}';
-      final savedKey = prefs.getString('att_date_key');
+      final attService = AttendanceService();
+      await attService.syncAttendanceWithServer();
 
-      if (savedKey == todayKey) {
+      if (attService.currentAddress == 'Fetching GPS location...' ||
+          attService.currentAddress.isEmpty) {
+        attService.refreshAccurateLocation();
+      }
+
+      if (mounted) {
         setState(() {
-          _hasPunchedInToday = prefs.getBool('att_punched_in') ?? false;
-          _hasPunchedOutToday = prefs.getBool('att_punched_out') ?? false;
-          _lastAction = prefs.getString('att_last_action');
-          _attendanceTime = prefs.getString('att_time');
-          _attendanceDate = prefs.getString('att_date');
-          _attendanceLocation = prefs.getString('att_loc');
+          _hasPunchedInToday =
+              attService.isPunchedIn || attService.isShiftCompletedLocked;
+          _hasPunchedOutToday = attService.isShiftCompletedLocked;
+          if (attService.isShiftCompletedLocked) {
+            _lastAction = 'Punch Out';
+          } else if (attService.isPunchedIn) {
+            _lastAction = 'Punch In';
+          } else {
+            _lastAction = null;
+          }
+          if (attService.punchInFormattedTime != '--:--') {
+            _attendanceTime = attService.punchInFormattedTime;
+          }
+          if (attService.currentAddress.isNotEmpty &&
+              attService.currentAddress != 'Fetching GPS location...' &&
+              attService.currentAddress != 'null') {
+            _attendanceLocation = attService.currentAddress;
+          }
         });
       }
-
-      // Check server attendance status
-      final statusRes = await ApiService.getAttendanceStatus();
-      if (statusRes != null && mounted) {
-        final data = (statusRes['data'] is Map<String, dynamic>)
-            ? statusRes['data'] as Map<String, dynamic>
-            : statusRes;
-        final hasIn = data['hasPunchedIn'] == true || data['punched_in'] == true || data['checkin'] != null;
-        final hasOut = data['hasPunchedOut'] == true || data['punched_out'] == true || data['checkout'] != null;
-        if (hasIn) {
-          setState(() {
-            _hasPunchedInToday = true;
-            if (hasOut) {
-              _hasPunchedOutToday = true;
-              _lastAction = 'Punch Out';
-            } else {
-              _lastAction = 'Punch In';
-            }
-            if (data['time'] != null) {
-              _attendanceTime = data['time'].toString();
-            }
-          });
-          _saveAttendanceState();
-        }
-      }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('Error loading attendance state in dashboard: $e');
+    }
   }
 
   @override
   void dispose() {
     _scrollController.dispose();
+    _attendanceService.removeListener(_syncAttendanceStateFromService);
     super.dispose();
   }
 
   void _loadDashboardData() {
     _dashboardFuture = ApiService.getDashboardData();
+  }
+
+  void _openFilterModal() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => _FilterPerformanceModal(
+        initialFilters: _filters,
+        onApply: (applied) {
+          setState(() {
+            _filters = applied;
+          });
+        },
+      ),
+    );
   }
 
   void _scrollToTop() {
@@ -1231,8 +1284,18 @@ class _DashboardViewState extends State<DashboardView> {
 
   String _formatDate(DateTime dt) {
     const months = [
-      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
     ];
     String day = dt.day.toString().padLeft(2, '0');
     String month = months[dt.month - 1];
@@ -1240,13 +1303,20 @@ class _DashboardViewState extends State<DashboardView> {
   }
 
   void _handleAttendanceToggle() async {
+    await _attendanceService.refreshForCurrentDate();
+    if (!mounted) return;
+    _syncAttendanceStateFromService();
+    if (_attendanceService.isShiftCompletedLocked) return;
+
+    final isPunchIn = !_attendanceService.isPunchedIn;
     if (_hasPunchedOutToday) return;
 
-    final actionName = !_hasPunchedInToday ? 'Punch In' : 'Punch Out';
-    final apiActionKey = !_hasPunchedInToday ? 'checkin' : 'checkout';
+    final actionName = isPunchIn ? 'Punch In' : 'Punch Out';
+    final apiActionKey = isPunchIn ? 'checkin' : 'checkout';
 
     // Request GPS permission early if needed
     await LocationService.ensurePermission();
+    if (!mounted) return;
 
     final result = await Navigator.push(
       context,
@@ -1261,7 +1331,7 @@ class _DashboardViewState extends State<DashboardView> {
     if (result is bool) {
       isVerified = result;
     } else if (result is Map) {
-      isVerified = result['isVerified'] == true;
+      isVerified = result['isVerified'] == true || result['success'] == true;
       imagePath = result['imagePath']?.toString();
     }
 
@@ -1325,7 +1395,8 @@ class _DashboardViewState extends State<DashboardView> {
       attendanceId: attendanceId,
       remarks: remarks,
       biometricImagePath: imagePath,
-      faceSimilarity: 0.85,
+      faceSimilarity: 0.95,
+      deviceId: 'mobile-app',
     );
 
     // Dismiss loading progress
@@ -1333,7 +1404,8 @@ class _DashboardViewState extends State<DashboardView> {
       Navigator.of(context, rootNavigator: true).pop();
     }
 
-    final bool isSuccess = response != null &&
+    final bool isSuccess =
+        response != null &&
         (response['success'] == true ||
             response['statusCode'] == 201 ||
             response['statusCode'] == 200);
@@ -1345,18 +1417,20 @@ class _DashboardViewState extends State<DashboardView> {
       final locationStr = loc.address;
 
       setState(() {
-        if (!_hasPunchedInToday) {
+        if (isPunchIn && !_attendanceService.isPunchedIn) {
           _hasPunchedInToday = true;
           _lastAction = 'Punch In';
           _attendanceTime = timeStr;
           _attendanceDate = dateStr;
           _attendanceLocation = locationStr;
-        } else if (_hasPunchedInToday && !_hasPunchedOutToday) {
+          _attendanceService.executePunchIn();
+        } else if (!isPunchIn && _attendanceService.isPunchedIn) {
           _hasPunchedOutToday = true;
           _lastAction = 'Punch Out';
           _attendanceTime = timeStr;
           _attendanceDate = dateStr;
           _attendanceLocation = locationStr;
+          _attendanceService.executePunchOut();
         }
       });
 
@@ -1367,11 +1441,16 @@ class _DashboardViewState extends State<DashboardView> {
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.check_circle_rounded, color: Color(0xFF2DD4BF), size: 20),
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF2DD4BF),
+                  size: 20,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    response['message']?.toString() ?? 'Successfully recorded $_lastAction with backend sync!',
+                    response['message']?.toString() ??
+                        'Successfully recorded $_lastAction with backend sync!',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -1379,19 +1458,26 @@ class _DashboardViewState extends State<DashboardView> {
             ),
             backgroundColor: const Color(0xFF065F46),
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
           ),
         );
       }
     } else {
-      final errorMsg = response?['message']?.toString() ??
+      final errorMsg =
+          response?['message']?.toString() ??
           'Failed to record attendance. Please keep face visible and retry.';
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.error_outline_rounded, color: Colors.white, size: 20),
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
@@ -1403,28 +1489,14 @@ class _DashboardViewState extends State<DashboardView> {
             ),
             backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
             duration: const Duration(seconds: 4),
           ),
         );
       }
     }
-  }
-
-  void _openFilterModal() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _FilterPerformanceModal(
-        initialFilters: _filters,
-        onApply: (applied) {
-          setState(() {
-            _filters = applied;
-          });
-        },
-      ),
-    );
   }
 
   @override
@@ -1458,7 +1530,9 @@ class _DashboardViewState extends State<DashboardView> {
                   'roi': 0,
                 };
 
-                if (snapshot.hasData && snapshot.data != null && snapshot.data!['success'] == true) {
+                if (snapshot.hasData &&
+                    snapshot.data != null &&
+                    snapshot.data!['success'] == true) {
                   metrics = snapshot.data!['data'] ?? metrics;
                 }
 
@@ -1471,7 +1545,10 @@ class _DashboardViewState extends State<DashboardView> {
                   child: SingleChildScrollView(
                     controller: _scrollController,
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 16.0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16.0,
+                      vertical: 16.0,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1487,7 +1564,11 @@ class _DashboardViewState extends State<DashboardView> {
                               children: [
                                 Row(
                                   children: const [
-                                    Icon(Icons.campaign_outlined, size: 16, color: Color(0xFF0D9488)),
+                                    Icon(
+                                      Icons.campaign_outlined,
+                                      size: 16,
+                                      color: Color(0xFF0D9488),
+                                    ),
                                     SizedBox(width: 6),
                                     Text(
                                       'GROWTH INTELLIGENCE',
@@ -1512,7 +1593,10 @@ class _DashboardViewState extends State<DashboardView> {
                                 const SizedBox(height: 4),
                                 const Text(
                                   'Measure the full journey from campaign spend to revenue and return.',
-                                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF64748B),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1522,24 +1606,56 @@ class _DashboardViewState extends State<DashboardView> {
                                 showModalBottomSheet(
                                   context: context,
                                   backgroundColor: Colors.white,
-                                  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+                                  shape: const RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.vertical(
+                                      top: Radius.circular(16),
+                                    ),
+                                  ),
                                   builder: (context) {
                                     return Padding(
                                       padding: const EdgeInsets.all(20.0),
                                       child: SingleChildScrollView(
                                         child: Column(
                                           mainAxisSize: MainAxisSize.min,
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
-                                            const Text('Select Reporting Period', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                                            const Text(
+                                              'Select Reporting Period',
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                            ),
                                             const SizedBox(height: 12),
-                                            ...['This month', 'Last month', 'This quarter', 'This year'].map((period) {
+                                            ...[
+                                              'This month',
+                                              'Last month',
+                                              'This quarter',
+                                              'This year',
+                                            ].map((period) {
                                               return ListTile(
-                                                title: Text(period, style: const TextStyle(fontSize: 14)),
-                                                trailing: _selectedReportingPeriod == period ? const Icon(Icons.check, color: Color(0xFF005F60)) : null,
+                                                title: Text(
+                                                  period,
+                                                  style: const TextStyle(
+                                                    fontSize: 14,
+                                                  ),
+                                                ),
+                                                trailing:
+                                                    _selectedReportingPeriod ==
+                                                        period
+                                                    ? const Icon(
+                                                        Icons.check,
+                                                        color: Color(
+                                                          0xFF005F60,
+                                                        ),
+                                                      )
+                                                    : null,
                                                 onTap: () {
                                                   setState(() {
-                                                    _selectedReportingPeriod = period;
+                                                    _selectedReportingPeriod =
+                                                        period;
                                                     _loadDashboardData();
                                                   });
                                                   Navigator.pop(context);
@@ -1554,27 +1670,47 @@ class _DashboardViewState extends State<DashboardView> {
                                 );
                               },
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
                                 decoration: BoxDecoration(
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E8F0),
+                                  ),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF0D9488)),
+                                    const Icon(
+                                      Icons.calendar_today_outlined,
+                                      size: 13,
+                                      color: Color(0xFF0D9488),
+                                    ),
                                     const SizedBox(width: 6),
                                     const Text(
                                       'Reporting period: ',
-                                      style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Color(0xFF64748B),
+                                      ),
                                     ),
                                     Text(
                                       _selectedReportingPeriod,
-                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: Color(0xFF0F172A),
+                                      ),
                                     ),
                                     const SizedBox(width: 4),
-                                    const Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: Color(0xFF64748B)),
+                                    const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 16,
+                                      color: Color(0xFF64748B),
+                                    ),
                                   ],
                                 ),
                               ),
@@ -1585,7 +1721,10 @@ class _DashboardViewState extends State<DashboardView> {
 
                         // Dashboard Filters Bar
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(12),
@@ -1599,7 +1738,11 @@ class _DashboardViewState extends State<DashboardView> {
                                   color: const Color(0xFFE6FFFA),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: const Icon(Icons.filter_alt_outlined, size: 18, color: Color(0xFF0D9488)),
+                                child: const Icon(
+                                  Icons.filter_alt_outlined,
+                                  size: 18,
+                                  color: Color(0xFF0D9488),
+                                ),
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -1607,7 +1750,8 @@ class _DashboardViewState extends State<DashboardView> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Wrap(
-                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
                                       spacing: 6,
                                       runSpacing: 2,
                                       children: [
@@ -1620,10 +1764,15 @@ class _DashboardViewState extends State<DashboardView> {
                                           ),
                                         ),
                                         Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 2,
+                                          ),
                                           decoration: BoxDecoration(
                                             color: const Color(0xFFF1F5F9),
-                                            borderRadius: BorderRadius.circular(10),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
                                           ),
                                           child: Text(
                                             '${_filters.activeCount} active',
@@ -1639,7 +1788,10 @@ class _DashboardViewState extends State<DashboardView> {
                                     const SizedBox(height: 2),
                                     const Text(
                                       'Refine the data shown across your marketing dashboard',
-                                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF64748B),
+                                      ),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
@@ -1649,14 +1801,28 @@ class _DashboardViewState extends State<DashboardView> {
                               const SizedBox(width: 8),
                               ElevatedButton.icon(
                                 onPressed: _openFilterModal,
-                                icon: const Icon(Icons.filter_alt_outlined, size: 15),
-                                label: const Text('Open filters', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                icon: const Icon(
+                                  Icons.filter_alt_outlined,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  'Open filters',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: tealColor,
                                   foregroundColor: Colors.white,
                                   elevation: 0,
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1670,11 +1836,19 @@ class _DashboardViewState extends State<DashboardView> {
                           children: const [
                             Text(
                               'Marketing performance',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF0F172A),
+                              ),
                             ),
                             Text(
                               'Live • Synced',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF10B981), fontWeight: FontWeight.bold),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Color(0xFF10B981),
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ],
                         ),
@@ -1685,17 +1859,53 @@ class _DashboardViewState extends State<DashboardView> {
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
-                              _buildMetricCard('Total Spend', '₹${metrics['totalSpend']}', Icons.attach_money_rounded, const Color(0xFFF97316), const Color(0xFFFFF7ED)),
+                              _buildMetricCard(
+                                'Total Spend',
+                                '₹${metrics['totalSpend']}',
+                                Icons.attach_money_rounded,
+                                const Color(0xFFF97316),
+                                const Color(0xFFFFF7ED),
+                              ),
                               const SizedBox(width: 12),
-                              _buildMetricCard('Leads Generated', '${metrics['leads']}', Icons.people_outline_rounded, const Color(0xFF3B82F6), const Color(0xFFEFF6FF)),
+                              _buildMetricCard(
+                                'Leads Generated',
+                                '${metrics['leads']}',
+                                Icons.people_outline_rounded,
+                                const Color(0xFF3B82F6),
+                                const Color(0xFFEFF6FF),
+                              ),
                               const SizedBox(width: 12),
-                              _buildMetricCard('Qualified Leads', '${metrics['qualifiedLeads']}', Icons.adjust_rounded, const Color(0xFF0D9488), const Color(0xFFF0FDFA)),
+                              _buildMetricCard(
+                                'Qualified Leads',
+                                '${metrics['qualifiedLeads']}',
+                                Icons.adjust_rounded,
+                                const Color(0xFF0D9488),
+                                const Color(0xFFF0FDFA),
+                              ),
                               const SizedBox(width: 12),
-                              _buildMetricCard('Opportunities', '${metrics['opportunities']}', Icons.bar_chart_rounded, const Color(0xFF8B5CF6), const Color(0xFFF5F3FF)),
+                              _buildMetricCard(
+                                'Opportunities',
+                                '${metrics['opportunities']}',
+                                Icons.bar_chart_rounded,
+                                const Color(0xFF8B5CF6),
+                                const Color(0xFFF5F3FF),
+                              ),
                               const SizedBox(width: 12),
-                              _buildMetricCard('Sales', '${metrics['sales']}', Icons.trending_up_rounded, const Color(0xFF10B981), const Color(0xFFECFDF5)),
+                              _buildMetricCard(
+                                'Sales',
+                                '${metrics['sales']}',
+                                Icons.trending_up_rounded,
+                                const Color(0xFF10B981),
+                                const Color(0xFFECFDF5),
+                              ),
                               const SizedBox(width: 12),
-                              _buildMetricCard('Revenue', '₹${metrics['revenue']}', Icons.attach_money_rounded, const Color(0xFF10B981), const Color(0xFFECFDF5)),
+                              _buildMetricCard(
+                                'Revenue',
+                                '₹${metrics['revenue']}',
+                                Icons.attach_money_rounded,
+                                const Color(0xFF10B981),
+                                const Color(0xFFECFDF5),
+                              ),
                             ],
                           ),
                         ),
@@ -1706,7 +1916,9 @@ class _DashboardViewState extends State<DashboardView> {
                           builder: (context, constraints) {
                             final isWide = constraints.maxWidth > 850;
                             return Flex(
-                              direction: isWide ? Axis.horizontal : Axis.vertical,
+                              direction: isWide
+                                  ? Axis.horizontal
+                                  : Axis.vertical,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(
@@ -1716,51 +1928,93 @@ class _DashboardViewState extends State<DashboardView> {
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                                      border: Border.all(
+                                        color: const Color(0xFFE2E8F0),
+                                      ),
                                     ),
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
                                           children: const [
                                             Text(
                                               'Efficiency & return',
-                                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0F172A),
+                                              ),
                                             ),
-                                            Icon(Icons.north_east_rounded, size: 18, color: Color(0xFF0D9488)),
+                                            Icon(
+                                              Icons.north_east_rounded,
+                                              size: 18,
+                                              color: Color(0xFF0D9488),
+                                            ),
                                           ],
                                         ),
                                         const SizedBox(height: 3),
                                         const Text(
                                           'Unit economics for the selected view',
-                                          style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF64748B),
+                                          ),
                                         ),
                                         const SizedBox(height: 16),
                                         Row(
                                           children: [
-                                            _buildUnitCard('Cost Per Lead', '₹${metrics['costPerLead']}', 'Spend / generated leads'),
+                                            _buildUnitCard(
+                                              'Cost Per Lead',
+                                              '₹${metrics['costPerLead']}',
+                                              'Spend / generated leads',
+                                            ),
                                             const SizedBox(width: 8),
-                                            _buildUnitCard('Cost Per Qualified Lead', '₹${metrics['costPerQualifiedLead']}', 'Spend / qualified leads'),
+                                            _buildUnitCard(
+                                              'Cost Per Qualified Lead',
+                                              '₹${metrics['costPerQualifiedLead']}',
+                                              'Spend / qualified leads',
+                                            ),
                                             const SizedBox(width: 8),
-                                            _buildUnitCard('Acquisition Cost', '₹${metrics['customerAcquisitionCost']}', 'Spend / sales'),
+                                            _buildUnitCard(
+                                              'Acquisition Cost',
+                                              '₹${metrics['customerAcquisitionCost']}',
+                                              'Spend / sales',
+                                            ),
                                           ],
                                         ),
                                         const SizedBox(height: 8),
                                         Row(
                                           children: [
-                                            _buildUnitCard('Conversion Rate', '${metrics['conversionRate']}%', 'Leads converted to sales'),
+                                            _buildUnitCard(
+                                              'Conversion Rate',
+                                              '${metrics['conversionRate']}%',
+                                              'Leads converted to sales',
+                                            ),
                                             const SizedBox(width: 8),
-                                            _buildUnitCard('ROAS', '${metrics['roas']}x', 'Revenue / marketing spend'),
+                                            _buildUnitCard(
+                                              'ROAS',
+                                              '${metrics['roas']}x',
+                                              'Revenue / marketing spend',
+                                            ),
                                             const SizedBox(width: 8),
-                                            _buildUnitCard('ROI', '${metrics['roi']}%', 'Return after marketing spend'),
+                                            _buildUnitCard(
+                                              'ROI',
+                                              '${metrics['roi']}%',
+                                              'Return after marketing spend',
+                                            ),
                                           ],
                                         ),
                                       ],
                                     ),
                                   ),
                                 ),
-                                if (!isWide) const SizedBox(height: 16) else const SizedBox(width: 16),
+                                if (!isWide)
+                                  const SizedBox(height: 16)
+                                else
+                                  const SizedBox(width: 16),
                                 Expanded(
                                   flex: isWide ? 4 : 0,
                                   child: Container(
@@ -1770,22 +2024,35 @@ class _DashboardViewState extends State<DashboardView> {
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
                                           children: const [
                                             Text(
                                               'Lifecycle pulse',
-                                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.bold,
+                                                color: Colors.white,
+                                              ),
                                             ),
-                                            Icon(Icons.north_east_rounded, size: 18, color: Colors.white54),
+                                            Icon(
+                                              Icons.north_east_rounded,
+                                              size: 18,
+                                              color: Colors.white54,
+                                            ),
                                           ],
                                         ),
                                         const SizedBox(height: 3),
                                         const Text(
                                           'What needs attention now',
-                                          style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF94A3B8),
+                                          ),
                                         ),
                                         const SizedBox(height: 16),
                                         _buildLifecycleTile(
@@ -1798,7 +2065,8 @@ class _DashboardViewState extends State<DashboardView> {
                                         _buildLifecycleTile(
                                           icon: Icons.campaign_outlined,
                                           title: 'Campaigns Running',
-                                          value: '${metrics['campaignsRunning']}',
+                                          value:
+                                              '${metrics['campaignsRunning']}',
                                           sub: 'Across all platforms',
                                         ),
                                         const SizedBox(height: 10),
@@ -1827,13 +2095,13 @@ class _DashboardViewState extends State<DashboardView> {
       ),
       floatingActionButton: _showBackToTopButton
           ? FloatingActionButton(
-        mini: true,
-        backgroundColor: const Color(0xFF005F60),
-        foregroundColor: Colors.white,
-        elevation: 4,
-        onPressed: _scrollToTop,
-        child: const Icon(Icons.arrow_upward_rounded, size: 20),
-      )
+              mini: true,
+              backgroundColor: const Color(0xFF005F60),
+              foregroundColor: Colors.white,
+              elevation: 4,
+              onPressed: _scrollToTop,
+              child: const Icon(Icons.arrow_upward_rounded, size: 20),
+            )
           : null,
     );
   }
@@ -1852,9 +2120,49 @@ class _DashboardViewState extends State<DashboardView> {
       isButtonEnabled = false;
     }
 
+    // Build clean location string (stripping any "null", "biometric", or extra prefixes)
+    String cleanLocation = '';
+    final candidateLocs = [
+      _attendanceLocation,
+      _attendanceService.currentAddress,
+    ];
+
+    for (final loc in candidateLocs) {
+      if (loc != null && loc.trim().isNotEmpty) {
+        final trimmed = loc.trim();
+        if (trimmed != 'null' &&
+            trimmed != 'Fetching GPS location...' &&
+            !trimmed.toLowerCase().contains('biometric') &&
+            !trimmed.toLowerCase().contains('verified!')) {
+          cleanLocation = trimmed;
+          break;
+        }
+      }
+    }
+
+    if (cleanLocation.isEmpty) {
+      if (_attendanceService.currentPosition != null) {
+        cleanLocation =
+            'GPS: ${_attendanceService.currentPosition!.latitude.toStringAsFixed(4)}, ${_attendanceService.currentPosition!.longitude.toStringAsFixed(4)}';
+      } else {
+        cleanLocation = 'Fetching location...';
+        _attendanceService.refreshAccurateLocation();
+      }
+    }
+
+    final String displayTime =
+        (_attendanceTime != null &&
+            _attendanceTime!.trim().isNotEmpty &&
+            _attendanceTime != 'null' &&
+            _attendanceTime != '--:--')
+        ? _attendanceTime!.trim()
+        : (_attendanceService.punchInFormattedTime != '--:--')
+        ? _attendanceService.punchInFormattedTime
+        : '';
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: const BoxDecoration(
         color: Color(0xFFF1F6FE),
         border: Border(bottom: BorderSide(color: Color(0xFFD4E4FC))),
@@ -1867,67 +2175,137 @@ class _DashboardViewState extends State<DashboardView> {
               onTap: () {
                 Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const AttendanceDetailPage()),
+                  MaterialPageRoute(
+                    builder: (_) => const AttendanceDetailPage(),
+                  ),
                 );
               },
               borderRadius: BorderRadius.circular(6),
               child: _lastAction != null
                   ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _lastAction == 'Punch In' ? Icons.login_rounded : Icons.logout_rounded,
-                        size: 14,
-                        color: _lastAction == 'Punch In' ? const Color(0xFF0D9488) : const Color(0xFFEF4444),
-                      ),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          '$_lastAction: $_attendanceTime',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: _lastAction == 'Punch In' ? const Color(0xFF065F46) : const Color(0xFF991B1B),
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              _lastAction == 'Punch In'
+                                  ? Icons.login_rounded
+                                  : Icons.logout_rounded,
+                              size: 14,
+                              color: _lastAction == 'Punch In'
+                                  ? const Color(0xFF0D9488)
+                                  : const Color(0xFFEF4444),
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                displayTime.isNotEmpty
+                                    ? '$_lastAction: $displayTime'
+                                    : '$_lastAction',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: _lastAction == 'Punch In'
+                                      ? const Color(0xFF065F46)
+                                      : const Color(0xFF991B1B),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ],
                         ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$_attendanceDate • $_attendanceLocation',
-                    style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569)),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              )
-                  : Row(
-                children: const [
-                  Expanded(
-                    child: Text(
-                      'No attendance marked today',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B), fontStyle: FontStyle.italic),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.location_on_rounded,
+                              size: 12,
+                              color: Color(0xFF0284C7),
+                            ),
+                            const SizedBox(width: 3),
+                            Expanded(
+                              child: Text(
+                                cleanLocation,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF334155),
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: const [
+                            Expanded(
+                              child: Text(
+                                'No attendance marked today',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF64748B),
+                                  fontStyle: FontStyle.italic,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(
+                              Icons.location_on_rounded,
+                              size: 12,
+                              color: Color(0xFF0284C7),
+                            ),
+                            const SizedBox(width: 3),
+                            Expanded(
+                              child: Text(
+                                cleanLocation,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: Color(0xFF475569),
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, size: 16, color: Color(0xFF94A3B8)),
-                ],
-              ),
             ),
           ),
           const SizedBox(width: 8),
           ElevatedButton.icon(
             onPressed: isButtonEnabled ? _handleAttendanceToggle : null,
             icon: Icon(
-              _hasPunchedInToday ? Icons.fingerprint_rounded : Icons.camera_alt_rounded,
+              _hasPunchedInToday
+                  ? Icons.fingerprint_rounded
+                  : Icons.camera_alt_rounded,
               size: 15,
             ),
             label: Text(
@@ -1940,7 +2318,9 @@ class _DashboardViewState extends State<DashboardView> {
               disabledBackgroundColor: const Color(0xFFCBD5E1),
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
             ),
           ),
         ],
@@ -1948,7 +2328,13 @@ class _DashboardViewState extends State<DashboardView> {
     );
   }
 
-  Widget _buildMetricCard(String label, String value, IconData icon, Color iconColor, Color iconBg) {
+  Widget _buildMetricCard(
+    String label,
+    String value,
+    IconData icon,
+    Color iconColor,
+    Color iconBg,
+  ) {
     return Container(
       width: 155,
       padding: const EdgeInsets.all(16),
@@ -1969,11 +2355,18 @@ class _DashboardViewState extends State<DashboardView> {
             child: Icon(icon, size: 16, color: iconColor),
           ),
           const SizedBox(height: 16),
-          Text(label, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+          ),
           const SizedBox(height: 4),
           Text(
             value,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0F172A),
+            ),
           ),
         ],
       ),
@@ -1991,11 +2384,28 @@ class _DashboardViewState extends State<DashboardView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              title,
+              style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             const SizedBox(height: 4),
-            Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F172A),
+              ),
+            ),
             const SizedBox(height: 2),
-            Text(subtitle, style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8)), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              subtitle,
+              style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8)),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
         ),
       ),
@@ -2029,13 +2439,26 @@ class _DashboardViewState extends State<DashboardView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(fontSize: 12, color: Colors.white)),
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 12, color: Colors.white),
+                ),
                 const SizedBox(height: 2),
-                Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white)),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
               ],
             ),
           ),
-          Text(sub, style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+          Text(
+            sub,
+            style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+          ),
         ],
       ),
     );
@@ -2053,7 +2476,8 @@ class _FilterPerformanceModal extends StatefulWidget {
   });
 
   @override
-  State<_FilterPerformanceModal> createState() => _FilterPerformanceModalState();
+  State<_FilterPerformanceModal> createState() =>
+      _FilterPerformanceModalState();
 }
 
 class _FilterPerformanceModalState extends State<_FilterPerformanceModal> {
@@ -2150,285 +2574,387 @@ class _FilterPerformanceModalState extends State<_FilterPerformanceModal> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Row(
-                        children: [
-                          Icon(Icons.filter_alt_outlined, size: 14, color: Color(0xFF0D9488)),
-                          SizedBox(width: 4),
-                          Text(
-                            'REFINE DASHBOARD',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1.0,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.filter_alt_outlined,
+                              size: 14,
                               color: Color(0xFF0D9488),
                             ),
+                            SizedBox(width: 4),
+                            Text(
+                              'REFINE DASHBOARD',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1.0,
+                                color: Color(0xFF0D9488),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          'Filter performance',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
                           ),
-                        ],
+                        ),
+                        SizedBox(height: 2),
+                        Text(
+                          'Choose dimensions for your marketing report.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF64748B),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 22,
+                      color: Color(0xFF94A3B8),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Color(0xFFE2E8F0)),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Date from'),
+                            _dateField(_dateFromCtrl),
+                          ],
+                        ),
                       ),
-                      SizedBox(height: 3),
-                      Text(
-                        'Filter performance',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                      ),
-                      SizedBox(height: 2),
-                      Text(
-                        'Choose dimensions for your marketing report.',
-                        style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Date to'),
+                            _dateField(_dateToCtrl),
+                          ],
+                        ),
                       ),
                     ],
                   ),
-                ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.close_rounded, size: 22, color: Color(0xFF94A3B8)),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFFE2E8F0)),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Date from'),
-                          _dateField(_dateFromCtrl),
-                        ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Branch'),
+                            _dropdown(
+                              value: _branch,
+                              items: const [
+                                'All branches',
+                                'Noida HQ',
+                                'Bengaluru Hub',
+                                'Mumbai Office',
+                              ],
+                              onChanged: (v) => setState(() => _branch = v!),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Date to'),
-                          _dateField(_dateToCtrl),
-                        ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Campaign'),
+                            _dropdown(
+                              value: _campaign,
+                              items: const [
+                                'All campaigns',
+                                'Q4 Demand Generation',
+                                'Brand Awareness',
+                                'Diwali Boost',
+                              ],
+                              onChanged: (v) => setState(() => _campaign = v!),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Branch'),
-                          _dropdown(
-                            value: _branch,
-                            items: const ['All branches', 'Noida HQ', 'Bengaluru Hub', 'Mumbai Office'],
-                            onChanged: (v) => setState(() => _branch = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Campaign'),
-                          _dropdown(
-                            value: _campaign,
-                            items: const ['All campaigns', 'Q4 Demand Generation', 'Brand Awareness', 'Diwali Boost'],
-                            onChanged: (v) => setState(() => _campaign = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Platform'),
-                          _dropdown(
-                            value: _platform,
-                            items: const ['All platforms', 'Meta Ads', 'Google Ads', 'LinkedIn Ads', 'Direct'],
-                            onChanged: (v) => setState(() => _platform = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Channel'),
-                          _dropdown(
-                            value: _channel,
-                            items: const ['All channels', 'Search', 'Display', 'Video', 'Social Feed'],
-                            onChanged: (v) => setState(() => _channel = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Lead Source'),
-                          _dropdown(
-                            value: _leadSource,
-                            items: const ['All sources', 'Organic Search', 'Paid Ad', 'Referral', 'Email'],
-                            onChanged: (v) => setState(() => _leadSource = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Product'),
-                          _dropdown(
-                            value: _product,
-                            items: const ['All products', 'Nyxora ERP', 'Bazaar Flow', 'CRM Pro'],
-                            onChanged: (v) => setState(() => _product = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Country'),
-                          _dropdown(
-                            value: _country,
-                            items: const ['All countries', 'India', 'United States', 'UAE', 'Singapore'],
-                            onChanged: (v) => setState(() => _country = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('State'),
-                          _dropdown(
-                            value: _state,
-                            items: const ['All states', 'Delhi NCR', 'Karnataka', 'Maharashtra', 'Jharkhand'],
-                            onChanged: (v) => setState(() => _state = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('City'),
-                          _dropdown(
-                            value: _city,
-                            items: const ['All cities', 'Noida', 'Bengaluru', 'Mumbai', 'Ranchi'],
-                            onChanged: (v) => setState(() => _city = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _fieldLabel('Sales Team'),
-                          _dropdown(
-                            value: _salesTeam,
-                            items: const ['All teams', 'Enterprise Growth', 'Direct Inbound', 'SME Regional'],
-                            onChanged: (v) => setState(() => _salesTeam = v!),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                _fieldLabel('Salesperson'),
-                _dropdown(
-                  value: _salesperson,
-                  items: const ['All salespeople', 'Aniket Sharma', 'Priya Verma', 'Rohan Das'],
-                  onChanged: (v) => setState(() => _salesperson = v!),
-                ),
-                const SizedBox(height: 20),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                TextButton.icon(
-                  onPressed: _reset,
-                  icon: const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF64748B)),
-                  label: const Text('Reset filters', style: TextStyle(color: Color(0xFF64748B), fontWeight: FontWeight.bold, fontSize: 13)),
-                ),
-                ElevatedButton(
-                  onPressed: _apply,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF005F60),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ],
                   ),
-                  child: const Text('Apply filters', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                ),
-              ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Platform'),
+                            _dropdown(
+                              value: _platform,
+                              items: const [
+                                'All platforms',
+                                'Meta Ads',
+                                'Google Ads',
+                                'LinkedIn Ads',
+                                'Direct',
+                              ],
+                              onChanged: (v) => setState(() => _platform = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Channel'),
+                            _dropdown(
+                              value: _channel,
+                              items: const [
+                                'All channels',
+                                'Search',
+                                'Display',
+                                'Video',
+                                'Social Feed',
+                              ],
+                              onChanged: (v) => setState(() => _channel = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Lead Source'),
+                            _dropdown(
+                              value: _leadSource,
+                              items: const [
+                                'All sources',
+                                'Organic Search',
+                                'Paid Ad',
+                                'Referral',
+                                'Email',
+                              ],
+                              onChanged: (v) =>
+                                  setState(() => _leadSource = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Product'),
+                            _dropdown(
+                              value: _product,
+                              items: const [
+                                'All products',
+                                'Nyxora ERP',
+                                'Bazaar Flow',
+                                'CRM Pro',
+                              ],
+                              onChanged: (v) => setState(() => _product = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Country'),
+                            _dropdown(
+                              value: _country,
+                              items: const [
+                                'All countries',
+                                'India',
+                                'United States',
+                                'UAE',
+                                'Singapore',
+                              ],
+                              onChanged: (v) => setState(() => _country = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('State'),
+                            _dropdown(
+                              value: _state,
+                              items: const [
+                                'All states',
+                                'Delhi NCR',
+                                'Karnataka',
+                                'Maharashtra',
+                                'Jharkhand',
+                              ],
+                              onChanged: (v) => setState(() => _state = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('City'),
+                            _dropdown(
+                              value: _city,
+                              items: const [
+                                'All cities',
+                                'Noida',
+                                'Bengaluru',
+                                'Mumbai',
+                                'Ranchi',
+                              ],
+                              onChanged: (v) => setState(() => _city = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _fieldLabel('Sales Team'),
+                            _dropdown(
+                              value: _salesTeam,
+                              items: const [
+                                'All teams',
+                                'Enterprise Growth',
+                                'Direct Inbound',
+                                'SME Regional',
+                              ],
+                              onChanged: (v) => setState(() => _salesTeam = v!),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _fieldLabel('Salesperson'),
+                  _dropdown(
+                    value: _salesperson,
+                    items: const [
+                      'All salespeople',
+                      'Aniket Sharma',
+                      'Priya Verma',
+                      'Rohan Das',
+                    ],
+                    onChanged: (v) => setState(() => _salesperson = v!),
+                  ),
+                  const SizedBox(height: 20),
+                ],
+              ),
             ),
-          ),
-        ],
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: _reset,
+                    icon: const Icon(
+                      Icons.refresh_rounded,
+                      size: 16,
+                      color: Color(0xFF64748B),
+                    ),
+                    label: const Text(
+                      'Reset filters',
+                      style: TextStyle(
+                        color: Color(0xFF64748B),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                  ElevatedButton(
+                    onPressed: _apply,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF005F60),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text(
+                      'Apply filters',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -2437,7 +2963,11 @@ class _FilterPerformanceModalState extends State<_FilterPerformanceModal> {
       padding: const EdgeInsets.only(bottom: 5.0),
       child: Text(
         label,
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF334155),
+        ),
       ),
     );
   }
@@ -2462,14 +2992,30 @@ class _FilterPerformanceModalState extends State<_FilterPerformanceModal> {
         );
       }).toList(),
       onChanged: onChanged,
-      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: Color(0xFF64748B)),
+      icon: const Icon(
+        Icons.keyboard_arrow_down_rounded,
+        size: 18,
+        color: Color(0xFF64748B),
+      ),
       decoration: InputDecoration(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
         filled: true,
         fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF005F60), width: 1.5)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFF005F60), width: 1.5),
+        ),
       ),
     );
   }
@@ -2487,19 +3033,36 @@ class _FilterPerformanceModalState extends State<_FilterPerformanceModal> {
           lastDate: DateTime(2030),
         );
         if (picked != null) {
-          ctrl.text = '${picked.day.toString().padLeft(2, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.year}';
+          ctrl.text =
+              '${picked.day.toString().padLeft(2, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.year}';
         }
       },
       decoration: InputDecoration(
         hintText: 'dd-mm-yyyy',
         hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
-        suffixIcon: const Icon(Icons.calendar_today_outlined, size: 15, color: Color(0xFF64748B)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        suffixIcon: const Icon(
+          Icons.calendar_today_outlined,
+          size: 15,
+          color: Color(0xFF64748B),
+        ),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 10,
+        ),
         filled: true,
         fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF005F60), width: 1.5)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: Color(0xFF005F60), width: 1.5),
+        ),
       ),
     );
   }

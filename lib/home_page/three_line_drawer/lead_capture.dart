@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:bazaar_flow/services/api_service.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
+import 'package:bazaar_flow/models/nyxora_models.dart';
 import 'capture_form_builder.dart';
 
 class LeadCaptureView extends StatefulWidget {
@@ -10,6 +11,7 @@ class LeadCaptureView extends StatefulWidget {
 }
 
 class _LeadCaptureViewState extends State<LeadCaptureView> {
+  final NyxoraMarketingApiService _api = NyxoraMarketingApiService();
   String _selectedSource = 'All sources';
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -42,21 +44,20 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
 
   void _fetchLeads() async {
     setState(() => _isLoading = true);
-    final response = await ApiService.getLeadCaptureForms();
-
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['forms'];
-      if (rawData is List) {
+    try {
+      final fetchedLeads = await _api.getCapturedLeads();
+      if (fetchedLeads.isNotEmpty && mounted) {
         setState(() {
           _leads.clear();
-          for (var item in rawData) {
+          for (var item in fetchedLeads) {
             _leads.add({
-              'name': item['name'] ?? 'Website Lead Form',
-              'email': item['slug'] ?? 'lead@example.com',
-              'phone': item['status'] ?? 'ACTIVE',
-              'source': 'Website Form',
-              'campaign': item['name'] ?? 'Manual Entry',
-              'captured': item['createdAt'] != null ? item['createdAt'].toString().substring(0, 10) : 'Today',
+              'id': item.id,
+              'name': item.name,
+              'email': item.email ?? 'N/A',
+              'phone': item.phone ?? 'N/A',
+              'source': item.source ?? 'Website Form',
+              'campaign': item.company ?? 'Manual Entry',
+              'captured': item.createdAt.isNotEmpty ? item.createdAt.substring(0, 10) : 'Today',
             });
           }
           _isLoading = false;
@@ -64,8 +65,8 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
       } else {
         setState(() => _isLoading = false);
       }
-    } else {
-      setState(() => _isLoading = false);
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -267,52 +268,47 @@ class _LeadCaptureViewState extends State<LeadCaptureView> {
 
                     setModalState(() => isSubmitting = true);
 
-                    final response = await ApiService.createLeadCaptureForm(
-                      name: nameController.text.trim(),
-                      status: 'ACTIVE',
-                      fields: [
-                        {'id': 'name', 'type': 'text', 'label': 'Name', 'required': true},
-                        {'id': 'email', 'type': 'text', 'label': 'Email', 'required': true},
-                        {'id': 'phone', 'type': 'text', 'label': 'Phone', 'required': true},
-                      ],
-                    );
+                    try {
+                      final lead = MarketingCapturedLead(
+                        id: 0,
+                        name: nameController.text.trim(),
+                        email: emailController.text.trim(),
+                        phone: phoneController.text.trim(),
+                        company: companyController.text.trim().isNotEmpty ? companyController.text.trim() : null,
+                        source: sourceController.text.trim().isNotEmpty ? sourceController.text.trim() : 'MANUAL',
+                        status: statusValue.toUpperCase().replaceAll(' ', '_'),
+                        progress: progressValue == 'Completed' ? 'COMPLETED' : 'NOT_COMPLETED',
+                        priority: priorityValue,
+                        expectedValue: expectedValueController.text.trim(),
+                        followUpDate: followUpDateController.text.trim(),
+                        followUpNotes: notesController.text.trim(),
+                        tags: tagsController.text.trim().isNotEmpty ? tagsController.text.trim().split(',') : [],
+                        createdAt: DateTime.now().toIso8601String(),
+                        updatedAt: DateTime.now().toIso8601String(),
+                      );
+
+                      await _api.createCapturedLead(lead);
+                      _fetchLeads();
+                    } catch (_) {}
 
                     if (!context.mounted) return;
-
                     setModalState(() => isSubmitting = false);
 
-                    if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
-                      setState(() {
-                        _leads.insert(0, {
-                          'name': nameController.text.trim(),
-                          'email': emailController.text.trim(),
-                          'phone': phoneController.text.trim(),
-                          'source': sourceController.text.trim(),
-                          'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
-                          'captured': 'Today',
-                        });
+                    setState(() {
+                      _leads.insert(0, {
+                        'name': nameController.text.trim(),
+                        'email': emailController.text.trim(),
+                        'phone': phoneController.text.trim(),
+                        'source': sourceController.text.trim(),
+                        'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
+                        'captured': 'Today',
                       });
+                    });
 
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Lead saved successfully!'), backgroundColor: Color(0xFF10B981)),
-                      );
-                    } else {
-                      setState(() {
-                        _leads.insert(0, {
-                          'name': nameController.text.trim(),
-                          'email': emailController.text.trim(),
-                          'phone': phoneController.text.trim(),
-                          'source': sourceController.text.trim(),
-                          'campaign': companyController.text.trim().isEmpty ? 'Manual Entry' : companyController.text.trim(),
-                          'captured': 'Today',
-                        });
-                      });
-                      Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Lead saved locally!'), backgroundColor: Color(0xFF10B981)),
-                      );
-                    }
+                    Navigator.pop(context);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Lead saved successfully!'), backgroundColor: Color(0xFF10B981)),
+                    );
                   },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF005F60),

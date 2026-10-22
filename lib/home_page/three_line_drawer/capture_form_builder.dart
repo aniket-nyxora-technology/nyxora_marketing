@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
 
 class CaptureFormBuilderView extends StatefulWidget {
   const CaptureFormBuilderView({super.key});
@@ -8,6 +9,7 @@ class CaptureFormBuilderView extends StatefulWidget {
 }
 
 class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
+  final NyxoraMarketingApiService _api = NyxoraMarketingApiService();
   bool _isBuildingForm = false;
   bool _isEditingForm = false;
   int? _editingFormIndex;
@@ -34,7 +36,7 @@ class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
 
-  final List<Map<String, dynamic>> _savedForms = [
+  List<Map<String, dynamic>> _savedForms = [
     {
       'title': 'Website Lead Form',
       'fields': 9,
@@ -42,6 +44,29 @@ class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
       'url': 'Open /forms/website-lead-form-1787638500908',
     },
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchForms();
+  }
+
+  void _fetchForms() async {
+    try {
+      final forms = await _api.getLeadForms();
+      if (forms.isNotEmpty && mounted) {
+        setState(() {
+          _savedForms = forms.map((f) => {
+            'id': f.id,
+            'title': f.name,
+            'fields': f.fields.length,
+            'status': f.status,
+            'url': 'Open /forms/${f.slug}',
+          }).toList();
+        });
+      }
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -296,19 +321,46 @@ class _CaptureFormBuilderViewState extends State<CaptureFormBuilderView> {
                         child: const Text('Cancel', style: TextStyle(fontSize: 13, color: Color(0xFF334155), fontWeight: FontWeight.w600)),
                       ),
                       ElevatedButton.icon(
-                        onPressed: () {
+                        onPressed: () async {
                           final title = _formTitleController.text.trim().isNotEmpty
                               ? _formTitleController.text.trim()
                               : 'Untitled Form';
                           final slug = title.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
 
+                          final fieldsPayload = _formFields.map((f) {
+                            final fieldName = (f['name'] ?? 'field').toString();
+                            final fieldId = fieldName.toLowerCase().replaceAll(RegExp(r'\s+'), '-');
+                            return {
+                              'id': fieldId,
+                              'label': fieldName,
+                              'type': 'text',
+                              'required': f['required'] == true,
+                            };
+                          }).toList();
+
+                          try {
+                            if (_isEditingForm && _editingFormIndex != null && _savedForms[_editingFormIndex!]['id'] != null) {
+                              await _api.updateLeadForm({
+                                'id': _savedForms[_editingFormIndex!]['id'],
+                                'name': title,
+                                'fields': fieldsPayload,
+                                'status': 'ACTIVE',
+                              });
+                            } else {
+                              await _api.createLeadForm({
+                                'name': title,
+                                'fields': fieldsPayload,
+                              });
+                            }
+                            _fetchForms();
+                          } catch (_) {}
+
                           setState(() {
                             if (_isEditingForm && _editingFormIndex != null) {
                               _savedForms[_editingFormIndex!] = {
+                                ..._savedForms[_editingFormIndex!],
                                 'title': title,
                                 'fields': _formFields.length,
-                                'status': _savedForms[_editingFormIndex!]['status'],
-                                'url': _savedForms[_editingFormIndex!]['url'],
                               };
                             } else {
                               _savedForms.add({

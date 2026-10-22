@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:bazaar_flow/services/api_service.dart';
+
+import 'employee_data_service.dart';
 
 class ProjectsPage extends StatefulWidget {
   const ProjectsPage({super.key});
@@ -9,151 +10,216 @@ class ProjectsPage extends StatefulWidget {
 }
 
 class _ProjectsPageState extends State<ProjectsPage> {
-  List<Map<String, dynamic>> _projectsList = [];
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchProjects();
-  }
-
-  void _fetchProjects() async {
-    setState(() => _isLoading = true);
-    final response = await ApiService.getProjects();
-
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['projects'];
-      if (rawData is List) {
-        setState(() {
-          _projectsList = rawData.map<Map<String, dynamic>>((item) {
-            return {
-              'title': item['name'] ?? item['title'] ?? 'Company Project',
-              'role': item['role'] ?? item['description'] ?? 'Marketing Team',
-              'progress': item['progress'] ?? 'Progress: Active',
-              'icon': Icons.trending_up_rounded,
-              'color': const Color(0xFF10B981),
-            };
-          }).toList();
-          _isLoading = false;
-        });
-      } else {
-        setState(() => _isLoading = false);
-      }
-    } else {
-      setState(() {
-        // Fallback default list if API returns empty or fails in test environment
-        _projectsList = [
-          {
-            'title': 'Q4 Lead Generation & ROAS Optimization',
-            'role': 'Marketing Lead',
-            'progress': 'Progress: 75%',
-            'icon': Icons.trending_up_rounded,
-            'color': const Color(0xFF10B981)
-          },
-          {
-            'title': 'Nyxora Mobile App UI Redesign',
-            'role': 'Product Strategy',
-            'progress': 'Progress: 40%',
-            'icon': Icons.phone_iphone_rounded,
-            'color': const Color(0xFF3B82F6)
-          },
-          {
-            'title': 'Annual Brand Awareness Campaign',
-            'role': 'Brand Manager',
-            'progress': 'Progress: 90%',
-            'icon': Icons.campaign_rounded,
-            'color': const Color(0xFF8B5CF6)
-          },
-        ];
-        _isLoading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F3966),
-        title: const Text('Assigned Projects', style: TextStyle(color: Colors.white, fontSize: 16)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
-          onPressed: () => Navigator.pop(context),
-        ),
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
-          : ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: _projectsList.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Active Company Projects', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                SizedBox(height: 12),
-              ],
-            );
-          }
-          final project = _projectsList[index - 1];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: _projectCard(
-              project['title'],
-              project['role'],
-              project['progress'],
-              project['icon'],
-              project['color'],
-            ),
-          );
-        },
-      ),
+  Future<void> _editProject([Map<String, dynamic>? project]) async {
+    final nameController = TextEditingController(
+      text: project?['title']?.toString() ?? '',
     );
-  }
-
-  Widget _projectCard(String title, String role, String progress, IconData icon, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(12),
+    final descriptionController = TextEditingController(
+      text: project?['description']?.toString() ?? '',
+    );
+    final values = await showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(project == null ? 'New project' : 'Edit project'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(labelText: 'Project name'),
             ),
-            child: Icon(icon, color: color, size: 24),
+            TextField(
+              controller: descriptionController,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: 'Description'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
-                const SizedBox(height: 2),
-                Text('Role: $role', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(progress, style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: color)),
-                ),
-              ],
-            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, [
+              nameController.text.trim(),
+              descriptionController.text.trim(),
+            ]),
+            child: Text(project == null ? 'Create' : 'Save'),
           ),
         ],
       ),
     );
+    nameController.dispose();
+    descriptionController.dispose();
+    if (values == null) return;
+    if (values.first.isEmpty) {
+      _message('Enter a project name.', isError: true);
+      return;
+    }
+    final success = project == null
+        ? await EmployeeDataService.createProject({
+            'title': values.first,
+            'description': values[1],
+            'status': 'Active',
+          })
+        : await EmployeeDataService.updateProject(project['id'].toString(), {
+            'title': values.first,
+            'description': values[1],
+          });
+    _message(
+      success
+          ? project == null
+                ? 'Project created.'
+                : 'Project updated.'
+          : EmployeeDataService.apiErrorNotifier.value ??
+                'Project could not be saved.',
+      isError: !success,
+    );
   }
+
+  Future<void> _deleteProject(Map<String, dynamic> project) async {
+    final id = project['id']?.toString() ?? '';
+    if (id.isEmpty) {
+      _message(
+        'Cannot delete this project: the server did not provide an ID.',
+        isError: true,
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete project?'),
+        content: Text('Delete "${project['title'] ?? 'project'}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final success = await EmployeeDataService.deleteProject(id);
+    _message(
+      success
+          ? 'Project deleted.'
+          : EmployeeDataService.apiErrorNotifier.value ??
+                'Project could not be deleted.',
+      isError: !success,
+    );
+  }
+
+  void _message(String text, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: isError ? null : const Color(0xFF10B981),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFF8FAFC),
+    appBar: AppBar(
+      backgroundColor: const Color(0xFF0F3966),
+      title: const Text(
+        'Projects & Goals',
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      leading: IconButton(
+        icon: const Icon(
+          Icons.arrow_back_ios_new_rounded,
+          color: Colors.white,
+          size: 18,
+        ),
+        onPressed: () => Navigator.pop(context),
+      ),
+    ),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: () => _editProject(),
+      icon: const Icon(Icons.add_rounded),
+      label: const Text('New Project'),
+    ),
+    body: ValueListenableBuilder<List<Map<String, dynamic>>>(
+      valueListenable: EmployeeDataService.projectsNotifier,
+      builder: (context, projects, _) => projects.isEmpty
+          ? const Center(child: Text('No projects assigned.'))
+          : ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: projects.length,
+              itemBuilder: (context, index) {
+                final project = projects[index];
+                final progress = project['progressValue'];
+                final progressValue = progress is num
+                    ? (progress > 1 ? progress / 100 : progress).toDouble()
+                    : 0.0;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                project['title']?.toString() ?? '',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ),
+                            PopupMenuButton<String>(
+                              onSelected: (action) {
+                                if (action == 'edit') _editProject(project);
+                                if (action == 'delete') _deleteProject(project);
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                  value: 'edit',
+                                  child: Text('Edit'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'delete',
+                                  child: Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        if ((project['description'] ?? '')
+                            .toString()
+                            .isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(project['description'].toString()),
+                        ],
+                        const SizedBox(height: 12),
+                        LinearProgressIndicator(
+                          value: progressValue.clamp(0, 1),
+                        ),
+                        const SizedBox(height: 8),
+                        Text('Status: ${project['status'] ?? '—'}'),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+    ),
+  );
 }

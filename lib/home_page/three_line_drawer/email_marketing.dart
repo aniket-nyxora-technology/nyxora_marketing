@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:bazaar_flow/services/api_service.dart';
 import 'package:bazaar_flow/home_page/account.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
 
 class EmailMarketingView extends StatefulWidget {
   const EmailMarketingView({super.key});
@@ -11,8 +13,10 @@ class EmailMarketingView extends StatefulWidget {
 }
 
 class _EmailMarketingViewState extends State<EmailMarketingView> {
+  final NyxoraMarketingApiService _emailApi = NyxoraMarketingApiService();
   final bool _showUnauthorizedBanner = false;
   bool _isLoading = true;
+  String? _loadError;
   bool _showBackToTopButton = false;
 
   final ScrollController _scrollController = ScrollController();
@@ -21,51 +25,17 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
   List<Map<String, dynamic>> _campaigns = [];
 
   // Dynamic configured email systems list
-  final List<Map<String, dynamic>> _configuredEmailSystems = [
-    {
-      'name': 'Nyxora Office Email',
-      'host': 'smtp.gmail.com',
-      'port': '587',
-      'username': 'nyxora.office',
-      'fromEmail': 'sinhhkslkj@gmail.com',
-      'account': 'Nyxora',
-      'status': 'Active',
-      'useTls': true,
-      'added': 'System',
-      'edited': '-',
-    },
-  ];
+  List<Map<String, dynamic>> _configuredEmailSystems = [];
 
   // Dynamic user accounts list (linked to Accounts Page)
-  final List<String> _userAccounts = ['Nyxora', 'Aniket'];
+  final List<String> _userAccounts = [];
 
   // Dynamic email audiences list
-  final List<Map<String, dynamic>> _emailAudiences = [
-    {
-      'name': 'xyz',
-      'description': 'gdjhgds',
-      'config': 'Nyxora Office Email · sinhhkslkj@gmail.com',
-      'subscribers': 1,
-      'added': 'System',
-      'edited': '-',
-    },
-  ];
+  List<Map<String, dynamic>> _emailAudiences = [];
 
   // Dynamic email templates list (preloaded matching Screenshot 1)
-  final List<Map<String, dynamic>> _emailTemplates = [
-    {
-      'name': 'demo',
-      'description': 'sjhkjshjkas',
-      'config': 'Nyxora Office Email · sinhhkslkj@gmail.com',
-      'blocks': [
-        {'type': 'Heading', 'content': 'Your headline'},
-        {'type': 'Text', 'content': 'Write your message here.'},
-        {'type': 'Button', 'content': 'Learn more|https://'},
-      ],
-      'added': 'System',
-      'edited': '-',
-    },
-  ];
+  List<Map<String, dynamic>> _emailTemplates = [];
+  final Map<String, int> _emailAccountIds = {};
 
   // Filters for Email Campaigns
   String _filterSearch = '';
@@ -87,8 +57,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
   @override
   void initState() {
     super.initState();
-    _fetchEmailCampaigns();
-    _fetchUserAccounts();
+    _loadEmailMarketing();
     _scrollController.addListener(() {
       bool show = _scrollController.offset > 100;
       if (show != _showBackToTopButton) {
@@ -113,7 +82,12 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
     );
   }
 
-  void _fetchUserAccounts() async {
+  Future<void> _loadEmailMarketing() async {
+    await _fetchUserAccounts();
+    await _fetchEmailData();
+  }
+
+  Future<void> _fetchUserAccounts() async {
     try {
       final res = await ApiService.getAccounts();
       if (res != null && res['success'] == true) {
@@ -128,6 +102,11 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
             .map((e) => (e['name'] ?? '').toString().trim())
             .where((name) => name.isNotEmpty)
             .toList();
+        for (final account in list) {
+          final id = int.tryParse('${account['id'] ?? account['accountId']}');
+          final name = (account['name'] ?? '').toString().trim();
+          if (id != null && name.isNotEmpty) _emailAccountIds[name] = id;
+        }
         if (names.isNotEmpty && mounted) {
           setState(() {
             for (var n in names) {
@@ -141,49 +120,497 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
     } catch (_) {}
   }
 
-  void _fetchEmailCampaigns() async {
-    setState(() => _isLoading = true);
-    final response = await ApiService.getEmailCampaigns();
+  List<Map<String, dynamic>> _emailRows(Map<String, dynamic> response) {
+    dynamic data = response['data'] ?? response['items'] ?? response;
+    if (data is Map) {
+      for (final key in const [
+        'campaigns',
+        'providers',
+        'resources',
+        'audiences',
+        'templates',
+        'items',
+        'records',
+      ]) {
+        if (data[key] is List) {
+          data = data[key];
+          break;
+        }
+      }
+    }
+    if (data is List) {
+      return data.whereType<Map>().map(Map<String, dynamic>.from).toList();
+    }
+    if (data is Map && data.isNotEmpty && data['id'] != null) {
+      return [Map<String, dynamic>.from(data)];
+    }
+    return [];
+  }
 
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['campaigns'];
-      if (rawData is List) {
-        setState(() {
-          _campaigns = rawData.map<Map<String, dynamic>>((item) {
+  Future<void> _fetchEmailData() async {
+    setState(() => _isLoading = true);
+    final errors = <String>[];
+    try {
+      final responses = await Future.wait([
+        _emailApi.getEmailCampaigns(),
+        _emailApi.getEmailProviders(includeInactive: true),
+        _emailApi.getEmailResources(kind: 'audience', includeInactive: true),
+        _emailApi.getEmailResources(kind: 'template', includeInactive: true),
+      ]);
+      for (final response in responses) {
+        if (response['success'] != true) {
+          errors.add(response['message']?.toString() ?? 'An email API failed.');
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        if (responses[0]['success'] == true) {
+          _campaigns = _emailRows(responses[0]).map((item) {
+            final schedule = item['scheduledAt'];
             return {
-              'name': item['name'] ?? item['title'] ?? 'Email Campaign',
+              ...item,
+              'name': item['name'] ?? 'Email Campaign',
               'subject': item['subject'] ?? 'No Subject',
-              'status': item['status'] ?? 'Draft',
+              'status': (item['status'] ?? 'DRAFT').toString().toUpperCase(),
               'audience': item['audience'] ?? 'All',
               'sender': item['sender'] ?? 'Default',
-              'schedule': item['schedule'] ?? 'Immediate',
+              'schedule': schedule ?? 'Immediate',
               'opened': item['opened'] ?? 0,
               'clicked': item['clicked'] ?? 0,
+              'provider': item['provider'] is Map
+                  ? item['provider']['name']
+                  : item['provider'] ?? item['sender'],
             };
           }).toList();
-          _isLoading = false;
-        });
-      } else {
-        setState(() => _isLoading = false);
-      }
-    } else {
-      // Fallback default list if API fails or returns unauthorized in test environment
+        }
+        if (responses[1]['success'] == true) {
+          _configuredEmailSystems = _emailRows(responses[1]).map((item) {
+            final accountId = int.tryParse('${item['accountId']}');
+            final accountName = _userAccounts.firstWhere(
+              (name) => _emailAccountIds[name] == accountId,
+              orElse: () => '',
+            );
+            return {
+              ...item,
+              'account': item['account'] ?? accountName,
+              'port': '${item['port'] ?? 587}',
+              'status': item['active'] == false ? 'Inactive' : 'Active',
+              'useTls': item['secure'] == true,
+              'added': item['createdAt'] ?? '—',
+              'edited': item['updatedAt'] ?? '—',
+            };
+          }).toList();
+        }
+        if (responses[2]['success'] == true) {
+          _emailAudiences = _emailRows(responses[2]).map((item) {
+            return {
+              ...item,
+              'config': item['provider'] is Map
+                  ? '${item['provider']['name']} · ${item['provider']['fromEmail']}'
+                  : '',
+              'subscribers': item['subscribers'] ?? 0,
+              'added': item['createdAt'] ?? '—',
+              'edited': item['updatedAt'] ?? '—',
+            };
+          }).toList();
+        }
+        if (responses[3]['success'] == true) {
+          _emailTemplates = _emailRows(responses[3]).map((item) {
+            final blocks = <Map<String, dynamic>>[];
+            final body = item['body'];
+            if (body is String && body.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(body);
+                if (decoded is List) {
+                  blocks.addAll(
+                    decoded.whereType<Map>().map(Map<String, dynamic>.from),
+                  );
+                }
+              } on FormatException {
+                blocks.add({'type': 'Text', 'content': body});
+              }
+            }
+            return {
+              ...item,
+              'blocks': blocks,
+              'config': item['provider'] is Map
+                  ? '${item['provider']['name']} · ${item['provider']['fromEmail']}'
+                  : '',
+              'added': item['createdAt'] ?? '—',
+              'edited': item['updatedAt'] ?? '—',
+            };
+          }).toList();
+        }
+        _loadError = errors.isEmpty ? null : errors.join('\n');
+        _isLoading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
       setState(() {
-        _campaigns = [
-          {
-            'name': 'Q4 Product Launch Announcement',
-            'subject': 'Discover our brand new software modules',
-            'status': 'Draft',
-            'audience': 'All Subscribers',
-            'sender': 'Marketing Team',
-            'schedule': 'Immediate',
-            'opened': 0,
-            'clicked': 0,
-          },
-        ];
+        _loadError = 'Could not load email marketing data: $error';
         _isLoading = false;
       });
     }
+  }
+
+  String? _parseEmailSchedule(String value) {
+    final match = RegExp(
+      r'^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2})$',
+    ).firstMatch(value.trim());
+    if (match == null) return null;
+    final localDate = DateTime(
+      int.parse(match[3]!),
+      int.parse(match[2]!),
+      int.parse(match[1]!),
+      int.parse(match[4]!),
+      int.parse(match[5]!),
+    );
+    return localDate.toUtc().toIso8601String();
+  }
+
+  Future<Map<String, dynamic>?> _saveEmailResource({
+    required String kind,
+    required Map<String, dynamic> payload,
+    required bool isEditing,
+  }) async {
+    try {
+      final response = isEditing
+          ? await _emailApi.updateEmailResource(
+              kind: kind,
+              payload: payload,
+            )
+          : await _emailApi.createEmailResource(
+              kind: kind,
+              payload: payload,
+            );
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Email resource request failed.',
+        );
+      }
+      await _fetchEmailData();
+      return response;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Email resource request failed: $error'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
+  Future<void> _deleteEmailResource({
+    required String kind,
+    required Map<String, dynamic> item,
+  }) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This email resource has no API ID.')),
+      );
+      return;
+    }
+    try {
+      final response = await _emailApi.deleteEmailResource(kind: kind, id: id);
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Email resource deletion failed.',
+        );
+      }
+      await _fetchEmailData();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not delete email resource: $error'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteEmailProvider(Map<String, dynamic> item) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This provider has no API ID.')),
+      );
+      return;
+    }
+    try {
+      final response = await _emailApi.deleteEmailProvider(id);
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Provider deactivation failed.',
+        );
+      }
+      await _fetchEmailData();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not deactivate SMTP provider: $error'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  int? _providerIdForConfig(String? config) {
+    if (config == null) return null;
+    for (final provider in _configuredEmailSystems) {
+      final label = '${provider['name']} · ${provider['fromEmail']}';
+      if (label == config) return int.tryParse('${provider['id']}');
+    }
+    return null;
+  }
+
+  Future<void> _editEmailCampaign(Map<String, dynamic> item) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      _showEmailMessage('This campaign has no API ID.');
+      return;
+    }
+    final nameController = TextEditingController(
+      text: item['name']?.toString() ?? '',
+    );
+    final subjectController = TextEditingController(
+      text: item['subject']?.toString() ?? '',
+    );
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Edit email campaign'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              decoration: const InputDecoration(labelText: 'Campaign name'),
+            ),
+            TextField(
+              controller: subjectController,
+              decoration: const InputDecoration(labelText: 'Subject'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    try {
+      final response = await _emailApi.updateEmailCampaign({
+        'id': id,
+        'name': nameController.text.trim(),
+        'audience': item['audience'],
+        'template': item['template'],
+        'subject': subjectController.text.trim(),
+        'sender': item['sender'],
+        if (item['providerId'] != null) 'providerId': item['providerId'],
+        if (item['scheduledAt'] != null) 'scheduledAt': item['scheduledAt'],
+      });
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Campaign update failed.',
+        );
+      }
+      await _fetchEmailData();
+      _showEmailMessage('Email campaign updated.');
+    } catch (error) {
+      _showEmailMessage('Could not update email campaign: $error');
+    } finally {
+      nameController.dispose();
+      subjectController.dispose();
+    }
+  }
+
+  Future<void> _deleteEmailCampaign(Map<String, dynamic> item) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      _showEmailMessage('This campaign has no API ID.');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete campaign?'),
+        content: Text('Delete "${item['name']}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final response = await _emailApi.deleteEmailCampaign(id);
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Campaign deletion failed.',
+        );
+      }
+      await _fetchEmailData();
+    } catch (error) {
+      _showEmailMessage('Could not delete email campaign: $error');
+    }
+  }
+
+  Future<void> _sendEmailCampaign(Map<String, dynamic> item) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      _showEmailMessage('This campaign has no API ID.');
+      return;
+    }
+    final recipientsController = TextEditingController();
+    final recipients = await showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Send email campaign'),
+        content: TextField(
+          controller: recipientsController,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            labelText: 'Recipient email addresses',
+            hintText: 'name@example.com, another@example.com',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final values = recipientsController.text
+                  .split(RegExp(r'[,;\s]+'))
+                  .map((value) => value.trim())
+                  .where((value) => value.isNotEmpty)
+                  .toList();
+              if (values.isEmpty ||
+                  values.length > 500 ||
+                  values.any(
+                    (value) => !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                        .hasMatch(value),
+                  )) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Enter 1-500 valid recipient email addresses.'),
+                  ),
+                );
+                return;
+              }
+              Navigator.pop(dialogContext, values);
+            },
+            child: const Text('Send'),
+          ),
+        ],
+      ),
+    );
+    recipientsController.dispose();
+    if (recipients == null || !mounted) return;
+    try {
+      final response = await _emailApi.sendEmailCampaign(
+        campaignId: id,
+        recipients: recipients,
+      );
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Campaign dispatch failed.',
+        );
+      }
+      await _fetchEmailData();
+      _showEmailMessage('Email campaign sent.');
+    } catch (error) {
+      _showEmailMessage('Could not send email campaign: $error');
+    }
+  }
+
+  Future<void> _showEmailCampaignDetails(Map<String, dynamic> item) async {
+    final id = int.tryParse('${item['id']}');
+    if (id == null) {
+      _showEmailMessage('This campaign has no API ID.');
+      return;
+    }
+    try {
+      final response = await _emailApi.getEmailCampaigns(id: id);
+      if (response['success'] != true) {
+        throw StateError(
+          response['message']?.toString() ?? 'Could not load campaign details.',
+        );
+      }
+      final data = response['data'];
+      final record = data is Map
+          ? Map<String, dynamic>.from(data)
+          : item;
+      final deliveries = record['deliveries'];
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(record['name']?.toString() ?? 'Campaign details'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Subject: ${record['subject'] ?? ''}'),
+                  Text('Audience: ${record['audience'] ?? ''}'),
+                  Text('Template: ${record['template'] ?? ''}'),
+                  Text('Status: ${record['status'] ?? ''}'),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Deliveries',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  if (deliveries is List && deliveries.isNotEmpty)
+                    ...deliveries.map((delivery) => Text(
+                          '${delivery['recipient'] ?? delivery['email'] ?? ''}: ${delivery['status'] ?? ''}',
+                        ))
+                  else
+                    const Text('No delivery records.'),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      _showEmailMessage('Could not load campaign details: $error');
+    }
+  }
+
+  void _showEmailMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
   }
 
   // --- MODAL: Create Email Campaign Dialog ---
@@ -199,15 +626,24 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
     bool isSubmitting = false;
 
     final providerOptions = _configuredEmailSystems.isNotEmpty
-        ? _configuredEmailSystems.map((sys) => sys['name'].toString()).toList()
+        ? _configuredEmailSystems
+              .where((sys) => sys['active'] != false)
+              .map((sys) => sys['name'].toString())
+              .toList()
         : <String>[];
 
     final audienceOptions = _emailAudiences.isNotEmpty
-        ? _emailAudiences.map((aud) => aud['name'].toString()).toList()
+        ? _emailAudiences
+              .where((aud) => aud['active'] != false)
+              .map((aud) => aud['name'].toString())
+              .toList()
         : <String>[];
 
     final templateOptions = _emailTemplates.isNotEmpty
-        ? _emailTemplates.map((tpl) => tpl['name'].toString()).toList()
+        ? _emailTemplates
+              .where((tpl) => tpl['active'] != false)
+              .map((tpl) => tpl['name'].toString())
+              .toList()
         : <String>[];
 
     showDialog(
@@ -489,38 +925,50 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                             onPressed: isSubmitting
                                 ? null
                                 : () async {
-                              if (nameController.text.trim().isEmpty || subjectController.text.trim().isEmpty) {
+                              if (nameController.text.trim().isEmpty ||
+                                  subjectController.text.trim().isEmpty ||
+                                  selectedProvider == null ||
+                                  selectedAudience == null ||
+                                  selectedTemplate == null) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Please fill in campaign name and subject!'), backgroundColor: Colors.red),
+                                  const SnackBar(content: Text('Please complete campaign name, provider, audience, template, and subject.'), backgroundColor: Colors.red),
                                 );
                                 return;
                               }
 
                               setDialogState(() => isSubmitting = true);
 
-                              final response = await ApiService.createEmailCampaign(
-                                name: nameController.text.trim(),
-                                subject: subjectController.text.trim(),
+                              final provider = _configuredEmailSystems
+                                  .firstWhere((item) => item['name'] == selectedProvider);
+                              final scheduledAt = _parseEmailSchedule(
+                                scheduleController.text,
                               );
+                              Map<String, dynamic>? response;
+                              try {
+                                response = await _emailApi.createEmailCampaign({
+                                  'name': nameController.text.trim(),
+                                  'subject': subjectController.text.trim(),
+                                  'sender': senderController.text.trim().isNotEmpty
+                                      ? senderController.text.trim()
+                                      : (provider['fromEmail'] ?? '').toString(),
+                                  'audience': selectedAudience,
+                                  'template': selectedTemplate,
+                                  if (provider['id'] != null)
+                                    'providerId': provider['id'],
+                                  if (scheduledAt != null)
+                                    'scheduledAt': scheduledAt,
+                                });
+                              } catch (error) {
+                                response = {'message': error.toString()};
+                              }
 
                               if (!context.mounted) return;
 
                               setDialogState(() => isSubmitting = false);
 
-                              if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
-                                setState(() {
-                                  _campaigns.add({
-                                    'name': nameController.text.trim(),
-                                    'subject': subjectController.text.trim(),
-                                    'status': 'Draft',
-                                    'audience': selectedAudience ?? 'All',
-                                    'sender': senderController.text.trim().isNotEmpty ? senderController.text.trim() : 'Default',
-                                    'schedule': scheduleController.text.trim().isNotEmpty ? scheduleController.text.trim() : 'Immediate',
-                                    'opened': 0,
-                                    'clicked': 0,
-                                  });
-                                });
-
+                              if (response != null && response['success'] == true) {
+                                await _fetchEmailData();
+                                if (!context.mounted) return;
                                 Navigator.pop(dialogContext);
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(content: Text('Email campaign created successfully!'), backgroundColor: Color(0xFF10B981)),
@@ -654,7 +1102,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
 
     final configOptions = _configuredEmailSystems.isNotEmpty
         ? _configuredEmailSystems.map((sys) => '${sys['name']} · ${sys['fromEmail']}').toList()
-        : <String>['Nyxora Office Email · sinhhkslkj@gmail.com'];
+        : <String>[];
 
     String? selectedConfig = initialAudience != null && initialAudience['config'] != null
         ? initialAudience['config'].toString()
@@ -758,41 +1206,41 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                           ),
                           const SizedBox(width: 10),
                           ElevatedButton(
-                            onPressed: () {
-                              if (nameController.text.trim().isNotEmpty) {
-                                final name = nameController.text.trim();
-                                final desc = descriptionController.text.trim();
-                                final cfg = selectedConfig ?? (configOptions.isNotEmpty ? configOptions.first : 'Nyxora Office Email · sinhhkslkj@gmail.com');
-
-                                setState(() {
-                                  if (editIndex != null && editIndex >= 0 && editIndex < _emailAudiences.length) {
-                                    _emailAudiences[editIndex] = {
-                                      ..._emailAudiences[editIndex],
-                                      'name': name,
-                                      'config': cfg,
-                                      'description': desc,
-                                      'edited': 'Just now',
-                                    };
-                                  } else {
-                                    _emailAudiences.add({
-                                      'name': name,
-                                      'config': cfg,
-                                      'description': desc,
-                                      'subscribers': 0,
-                                      'added': 'System',
-                                      'edited': '-',
-                                    });
-                                  }
-                                });
-                                setModalState(() {});
+                            onPressed: () async {
+                              final name = nameController.text.trim();
+                              if (name.isEmpty) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(editIndex != null ? 'Audience updated successfully!' : 'Audience created successfully!'),
-                                    backgroundColor: const Color(0xFF005F60),
-                                  ),
+                                  const SnackBar(content: Text('Please enter an audience name.')),
                                 );
+                                return;
                               }
+                              final id = int.tryParse('${initialAudience?['id']}');
+                              if (editIndex != null && id == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('This audience has no API ID.')),
+                                );
+                                return;
+                              }
+                              final providerId = _providerIdForConfig(selectedConfig);
+                              final response = await _saveEmailResource(
+                                kind: 'audience',
+                                isEditing: editIndex != null,
+                                payload: {
+                                  if (id != null) 'id': id,
+                                  'name': name,
+                                  'description': descriptionController.text.trim(),
+                                  if (providerId != null) 'providerId': providerId,
+                                },
+                              );
+                              if (response == null || !dialogContext.mounted) return;
+                              setModalState(() {});
                               Navigator.pop(dialogContext);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(editIndex != null ? 'Audience updated successfully!' : 'Audience created successfully!'),
+                                  backgroundColor: const Color(0xFF005F60),
+                                ),
+                              );
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF005F60),
@@ -838,10 +1286,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
         configOptions.add(name);
       }
     }
-    if (configOptions.isEmpty) {
-      configOptions.add('Nyxora Office Email · sinhhkslkj@gmail.com');
-    }
-
     // Initialize canvas blocks
     final List<Map<String, dynamic>> canvasBlocks = [];
     if (existingTemplate != null && existingTemplate['blocks'] is List) {
@@ -1450,7 +1894,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                           ),
                           const SizedBox(width: 10),
                           ElevatedButton(
-                            onPressed: () {
+                            onPressed: () async {
                               final name = nameController.text.trim();
                               if (name.isEmpty) {
                                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1458,11 +1902,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                                 );
                                 return;
                               }
-
-                              final cfg = selectedConfig ??
-                                  (configOptions.isNotEmpty
-                                      ? configOptions.first
-                                      : 'Nyxora Office Email · sinhhkslkj@gmail.com');
 
                               final blocks = canvasBlocks.map((b) {
                                 return {
@@ -1474,29 +1913,26 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                               final desc = blocks.isNotEmpty
                                   ? (blocks.first['content'] ?? '')
                                   : (existingTemplate != null ? (existingTemplate['description'] ?? '') : '');
-
-                              setState(() {
-                                if (editIndex != null && editIndex >= 0 && editIndex < _emailTemplates.length) {
-                                  _emailTemplates[editIndex] = {
-                                    ..._emailTemplates[editIndex],
-                                    'name': name,
-                                    'config': cfg,
-                                    'description': desc.isNotEmpty ? desc : 'No description',
-                                    'blocks': blocks,
-                                    'edited': 'Just now',
-                                  };
-                                } else {
-                                  _emailTemplates.add({
-                                    'name': name,
-                                    'config': cfg,
-                                    'description': desc.isNotEmpty ? desc : 'Custom template',
-                                    'blocks': blocks,
-                                    'added': 'System',
-                                    'edited': '-',
-                                  });
-                                }
-                              });
-
+                              final id = int.tryParse('${existingTemplate?['id']}');
+                              if (editIndex != null && id == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('This template has no API ID.')),
+                                );
+                                return;
+                              }
+                              final providerId = _providerIdForConfig(selectedConfig);
+                              final response = await _saveEmailResource(
+                                kind: 'template',
+                                isEditing: editIndex != null,
+                                payload: {
+                                  if (id != null) 'id': id,
+                                  'name': name,
+                                  'description': desc.toString(),
+                                  'body': jsonEncode(blocks),
+                                  if (providerId != null) 'providerId': providerId,
+                                },
+                              );
+                              if (response == null || !dialogContext.mounted) return;
                               setModalState(() {});
                               Navigator.pop(dialogContext);
                             },
@@ -1908,43 +2344,34 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(6),
-                                  onTap: () {
-                                    setState(() {
-                                      _configuredEmailSystems.remove(item);
-                                    });
-                                    setModalState(() {});
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text('${item['name']} removed'),
-                                        backgroundColor: const Color(0xFF334155),
-                                        duration: const Duration(seconds: 2),
-                                      ),
-                                    );
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: const [
-                                        Icon(
-                                          Icons.delete_outline_rounded,
-                                          size: 16,
-                                          color: Color(0xFFE11D48),
-                                        ),
-                                        SizedBox(width: 4),
-                                        Text(
-                                          'Remove',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: Color(0xFFE11D48),
+                                Row(
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Edit provider',
+                                      onPressed: () =>
+                                          _openAddEmailConfigurationDialog(
+                                            setModalState,
+                                            item,
                                           ),
-                                        ),
-                                      ],
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 19,
+                                        color: Color(0xFF64748B),
+                                      ),
                                     ),
-                                  ),
+                                    IconButton(
+                                      tooltip: 'Deactivate provider',
+                                      onPressed: () async {
+                                        await _deleteEmailProvider(item);
+                                        setModalState(() {});
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 19,
+                                        color: Color(0xFFE11D48),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             );
@@ -1961,15 +2388,38 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
     );
   }
 
-  void _openAddEmailConfigurationDialog(StateSetter setModalState) {
-    final systemNameController = TextEditingController();
+  void _openAddEmailConfigurationDialog(
+    StateSetter setModalState, [
+    Map<String, dynamic>? existingProvider,
+  ]) {
+    final isEditing = existingProvider != null;
+    final systemNameController = TextEditingController(
+      text: existingProvider?['name']?.toString() ?? '',
+    );
     String? selectedAccount;
-    final hostController = TextEditingController(text: 'smtp.gmail.com');
-    final portController = TextEditingController(text: '587');
-    final usernameController = TextEditingController();
+    if (existingProvider != null) {
+      final accountId = int.tryParse('${existingProvider['accountId']}');
+      for (final account in _userAccounts) {
+        if (_emailAccountIds[account] == accountId) {
+          selectedAccount = account;
+          break;
+        }
+      }
+    }
+    final hostController = TextEditingController(
+      text: existingProvider?['host']?.toString() ?? 'smtp.gmail.com',
+    );
+    final portController = TextEditingController(
+      text: '${existingProvider?['port'] ?? 587}',
+    );
+    final usernameController = TextEditingController(
+      text: existingProvider?['username']?.toString() ?? '',
+    );
     final passwordController = TextEditingController();
-    final fromEmailController = TextEditingController();
-    bool useTls = false;
+    final fromEmailController = TextEditingController(
+      text: existingProvider?['fromEmail']?.toString() ?? '',
+    );
+    bool useTls = existingProvider?['secure'] == true;
 
 
     showDialog(
@@ -2000,9 +2450,9 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Add email configuration',
-                        style: TextStyle(
+                      Text(
+                        isEditing ? 'Edit email configuration' : 'Add email configuration',
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
                           color: Color(0xFF0F172A),
@@ -2292,61 +2742,81 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                           ElevatedButton(
                             onPressed: () async {
                               final name = systemNameController.text.trim();
-                              if (name.isEmpty) {
+                              final accountId = selectedAccount == null
+                                  ? null
+                                  : _emailAccountIds[selectedAccount];
+                              final host = hostController.text.trim();
+                              final port = int.tryParse(portController.text.trim());
+                              final username = usernameController.text.trim();
+                              final password = passwordController.text.trim();
+                              final fromEmail = fromEmailController.text.trim();
+                              if (name.isEmpty ||
+                                  accountId == null ||
+                                  host.isEmpty ||
+                                  port == null ||
+                                  username.isEmpty ||
+                                  fromEmail.isEmpty ||
+                                  (!isEditing && password.isEmpty)) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(
-                                    content: Text('Please enter a system name'),
+                                    content: Text('Complete all required SMTP settings and choose a valid account.'),
                                     backgroundColor: Colors.orange,
                                   ),
                                 );
                                 return;
                               }
-
-                              final host = hostController.text.trim().isNotEmpty
-                                  ? hostController.text.trim()
-                                  : 'smtp.gmail.com';
-                              final port = portController.text.trim().isNotEmpty
-                                  ? portController.text.trim()
-                                  : '587';
-                              final account = (selectedAccount != null &&
-                                      selectedAccount != 'Select account' &&
-                                      selectedAccount != '+ Add account in Accounts page')
-                                  ? selectedAccount!
-                                  : (_userAccounts.isNotEmpty ? _userAccounts.first : 'Nyxora');
-                              final fromEmail = fromEmailController.text.trim().isNotEmpty
-                                  ? fromEmailController.text.trim()
-                                  : 'noreply@nyxora.com';
-                              final username = usernameController.text.trim();
-                              final password = passwordController.text.trim();
-
-                              // Call API service
-                              await ApiService.createEmailProvider(
-                                name: name,
-                                providerType: 'SMTP',
-                              );
-
-                              if (!context.mounted) return;
-
-                              setState(() {
-                                _configuredEmailSystems.add({
+                              final providerId =
+                                  int.tryParse('${existingProvider?['id']}');
+                              if (isEditing && providerId == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('This provider has no API ID.')),
+                                );
+                                return;
+                              }
+                              Map<String, dynamic> response;
+                              try {
+                                final payload = <String, dynamic>{
+                                  if (providerId != null) 'id': providerId,
                                   'name': name,
-                                  'account': account,
+                                  'accountId': accountId,
                                   'host': host,
                                   'port': port,
+                                  'secure': useTls,
                                   'username': username,
-                                  'password': password,
                                   'fromEmail': fromEmail,
-                                  'status': 'Active',
-                                  'useTls': useTls,
-                                  'added': 'System',
-                                  'edited': '-',
-                                });
-                              });
+                                  if (password.isNotEmpty) 'password': password,
+                                };
+                                response = isEditing
+                                    ? await _emailApi.updateEmailProvider(payload)
+                                    : await _emailApi.createEmailProvider({
+                                        ...payload,
+                                        'password': password,
+                                      });
+                                if (response['success'] != true) {
+                                  throw StateError(
+                                    response['message']?.toString() ??
+                                        'Provider configuration failed.',
+                                  );
+                                }
+                                await _fetchEmailData();
+                              } catch (error) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Could not save SMTP provider: $error'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                                return;
+                              }
+
+                              if (!context.mounted) return;
                               setModalState(() {});
                               Navigator.pop(dialogContext);
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                  content: Text('Email system configured successfully!'),
+                                  content: Text('Email system saved successfully!'),
                                   backgroundColor: Color(0xFF005F60),
                                 ),
                               );
@@ -2393,7 +2863,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                 configOptions.add('${sys['name']} · ${sys['fromEmail']}');
               }
             }
-            configOptions.add('Nyxora Office Email · sinhhkslkj@gmail.com');
 
             final filteredAudiences = _emailAudiences.where((aud) {
               final query = searchAudiencesController.text.trim().toLowerCase();
@@ -2631,7 +3100,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                             final aud = filteredAudiences[index];
                             final name = aud['name'] ?? 'Audience';
                             final desc = aud['description'] ?? '';
-                            final cfg = aud['config'] ?? 'Nyxora Office Email · sinhhkslkj@gmail.com';
+                            final cfg = aud['config'] ?? '';
                             final addedStr = aud['added'] ?? 'System';
                             final editedStr = aud['edited'] ?? '-';
 
@@ -2693,18 +3162,12 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFF64748B)),
-                                      onPressed: () {
-                                        setState(() {
-                                          _emailAudiences.remove(aud);
-                                        });
-                                        setModalState(() {});
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text('$name deleted'),
-                                            backgroundColor: const Color(0xFF334155),
-                                            duration: const Duration(seconds: 2),
-                                          ),
+                                      onPressed: () async {
+                                        await _deleteEmailResource(
+                                          kind: 'audience',
+                                          item: aud,
                                         );
+                                        setModalState(() {});
                                       },
                                     ),
                                   ],
@@ -2982,7 +3445,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                             final originalIndex = _emailTemplates.indexOf(tpl);
                             final name = tpl['name'] ?? 'Template';
                             final desc = tpl['description'] ?? '';
-                            final cfg = tpl['config'] ?? 'Nyxora Office Email · sinhhkslkj@gmail.com';
+                            final cfg = tpl['config'] ?? '';
                             final addedStr = tpl['added'] ?? 'System';
                             final editedStr = tpl['edited'] ?? '-';
 
@@ -3050,13 +3513,10 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                                     IconButton(
                                       icon: const Icon(Icons.delete_outline_rounded, size: 19, color: Color(0xFF64748B)),
                                       onPressed: () {
-                                        setState(() {
-                                          if (originalIndex >= 0) {
-                                            _emailTemplates.removeAt(originalIndex);
-                                          } else {
-                                            _emailTemplates.remove(tpl);
-                                          }
-                                        });
+                                        _deleteEmailResource(
+                                          kind: 'template',
+                                          item: tpl,
+                                        ).then((_) => setModalState(() {}));
                                         setModalState(() {});
                                       },
                                       tooltip: 'Delete template',
@@ -3113,7 +3573,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
     String selectedAudience = _filterAudience;
     String selectedTemplate = _filterTemplate;
 
-    final statusOptions = ['All Status', 'Draft', 'Scheduled', 'Sending', 'Sent', 'Paused'];
+    final statusOptions = ['All Status', 'DRAFT', 'SCHEDULED', 'SENT'];
 
     final providerOptions = <String>{'All Provider'};
     for (var s in _configuredEmailSystems) {
@@ -3121,7 +3581,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
         providerOptions.add(s['name'].toString());
       }
     }
-    providerOptions.addAll(['SMTP Server', 'SendGrid', 'Mailgun', 'Amazon SES']);
 
     final audienceOptions = <String>{'All Audience'};
     for (var a in _emailAudiences) {
@@ -3129,7 +3588,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
         audienceOptions.add(a['name'].toString());
       }
     }
-    audienceOptions.addAll(['All Subscribers', 'High Value Leads', 'Newsletter Members', 'Inactive Users']);
 
     final templateOptions = <String>{'All Template'};
     for (var t in _emailTemplates) {
@@ -3137,7 +3595,6 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
         templateOptions.add(t['name'].toString());
       }
     }
-    templateOptions.addAll(['Welcome Email', 'Product Launch', 'Promotional Blast', 'Transactional Notice']);
 
     showDialog(
       context: context,
@@ -3478,6 +3935,13 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
           icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh email marketing data',
+            onPressed: _isLoading ? null : _fetchEmailData,
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F3966)))
@@ -3487,6 +3951,34 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (_loadError != null)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFFECACA)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _loadError!,
+                        style: const TextStyle(
+                          color: Color(0xFFB91C1C),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _fetchEmailData,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              ),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -3795,7 +4287,7 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
   }
 
   Widget _buildEmailCampaignCard(Map<String, dynamic> item) {
-    final bool isSent = item['status'] == 'Sent';
+    final bool isSent = item['status'].toString().toUpperCase() == 'SENT';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -3837,6 +4329,32 @@ class _EmailMarketingViewState extends State<EmailMarketingView> {
                     color: isSent ? const Color(0xFF059669) : const Color(0xFF2563EB),
                   ),
                 ),
+              ),
+              PopupMenuButton<String>(
+                onSelected: (action) {
+                  if (action == 'details') {
+                    _showEmailCampaignDetails(item);
+                  } else if (action == 'edit') {
+                    _editEmailCampaign(item);
+                  } else if (action == 'send') {
+                    _sendEmailCampaign(item);
+                  } else if (action == 'delete') {
+                    _deleteEmailCampaign(item);
+                  }
+                },
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'details',
+                    child: Text('View deliveries'),
+                  ),
+                  const PopupMenuItem(value: 'edit', child: Text('Edit')),
+                  if (!isSent)
+                    const PopupMenuItem(
+                      value: 'send',
+                      child: Text('Send now'),
+                    ),
+                  const PopupMenuItem(value: 'delete', child: Text('Delete')),
+                ],
               ),
             ],
           ),

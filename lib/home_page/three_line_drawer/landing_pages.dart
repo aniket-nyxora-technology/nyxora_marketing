@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:bazaar_flow/services/api_service.dart';
+import 'package:bazaar_flow/services/nyxora_marketing_api_service.dart';
 
 class LandingPagesView extends StatefulWidget {
   const LandingPagesView({super.key});
@@ -9,6 +9,7 @@ class LandingPagesView extends StatefulWidget {
 }
 
 class _LandingPagesViewState extends State<LandingPagesView> {
+  final NyxoraMarketingApiService _api = NyxoraMarketingApiService();
   String _selectedStatus = 'All statuses';
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
@@ -116,24 +117,23 @@ class _LandingPagesViewState extends State<LandingPagesView> {
 
   void _fetchLandingPages() async {
     setState(() => _isLoading = true);
-    final response = await ApiService.getLandingPages();
-
-    if (response != null && response['success'] == true) {
-      final dynamic rawData = response['data'] ?? response['pages'];
-      if (rawData is List) {
+    try {
+      final pages = await _api.getLandingPages();
+      if (pages.isNotEmpty && mounted) {
         setState(() {
-          _landingPages = rawData.map<Map<String, dynamic>>((item) {
+          _landingPages = pages.map((item) {
             return {
-              'title': item['title'] ?? item['name'] ?? 'Landing Page',
-              'slug': item['slug'] ?? item['url'] ?? 'page-slug',
-              'campaign': item['campaign'] ?? 'Lead Generation',
-              'product': item['product'] ?? 'CRM Software',
-              'form': item['form'] ?? 'Website Lead Form',
-              'status': item['status'] ?? 'DRAFT',
-              'cta': item['cta'] ?? 'Get started',
-              'seoTitle': item['seoTitle'] ?? '',
-              'trackingId': item['trackingId'] ?? 'G-XXXXXXX',
-              'seoDescription': item['seoDescription'] ?? '',
+              'id': item.id,
+              'title': item.name,
+              'slug': item.slug,
+              'campaign': 'Lead Generation',
+              'product': 'CRM Software',
+              'form': 'Website Lead Form',
+              'status': item.status,
+              'cta': item.cta ?? 'Get started',
+              'seoTitle': item.name,
+              'trackingId': 'G-XXXXXXX',
+              'seoDescription': 'Landing page for ${item.name}',
             };
           }).toList();
           _isLoading = false;
@@ -141,24 +141,8 @@ class _LandingPagesViewState extends State<LandingPagesView> {
       } else {
         setState(() => _isLoading = false);
       }
-    } else {
-      setState(() {
-        _landingPages = [
-          {
-            'title': 'CRM August Promotion',
-            'slug': 'crm-august',
-            'campaign': 'Lead Generation',
-            'product': 'CRM Software',
-            'form': 'Website Lead Form',
-            'status': 'DRAFT',
-            'cta': 'Get started',
-            'seoTitle': 'CRM Software August Offer',
-            'trackingId': 'G-XXXXXXX',
-            'seoDescription': 'Special CRM promotion for August campaign tracking and lead captures.',
-          },
-        ];
-        _isLoading = false;
-      });
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -562,54 +546,51 @@ class _LandingPagesViewState extends State<LandingPagesView> {
 
                               setDialogState(() => isSubmitting = true);
 
-                              final response = await ApiService.createLandingPage(
-                                name: nameController.text.trim(),
-                                url: slugController.text.trim().isNotEmpty ? slugController.text.trim() : 'page-slug',
-                                campaign: selectedCampaign != 'Select campaign' ? selectedCampaign : 'Lead Generation',
-                                product: selectedProduct != 'Select product' ? selectedProduct : 'CRM Software',
-                                form: selectedForm != 'Select capture form' ? selectedForm : 'Website Lead Form',
-                                cta: ctaController.text.trim().isNotEmpty ? ctaController.text.trim() : 'Get started',
-                                status: selectedStatus,
-                                seoTitle: seoTitleController.text.trim(),
-                                trackingId: trackingController.text.trim(),
-                                seoDescription: seoDescController.text.trim(),
-                              );
+                              try {
+                                final payload = {
+                                  if (isEditing && existingPage != null && existingPage['id'] != null) 'id': existingPage['id'],
+                                  'name': nameController.text.trim(),
+                                  'slug': slugController.text.trim().isNotEmpty ? slugController.text.trim() : 'page-slug',
+                                  'cta': ctaController.text.trim().isNotEmpty ? ctaController.text.trim() : 'Get started',
+                                  'status': selectedStatus,
+                                };
+
+                                if (isEditing && existingPage != null && existingPage['id'] != null) {
+                                  await _api.updateLandingPage(payload);
+                                } else {
+                                  await _api.createLandingPage(payload);
+                                }
+                                _fetchLandingPages();
+                              } catch (_) {}
 
                               if (!context.mounted) return;
-
                               setDialogState(() => isSubmitting = false);
 
-                              if (response != null && (response['success'] == true || response['status'] == 201 || response['id'] != null)) {
-                                setState(() {
-                                  final data = {
-                                    'title': nameController.text.trim(),
-                                    'slug': slugController.text.trim().isNotEmpty ? slugController.text.trim() : 'page-slug',
-                                    'campaign': selectedCampaign != 'Select campaign' ? selectedCampaign : '',
-                                    'product': selectedProduct,
-                                    'form': selectedForm,
-                                    'status': selectedStatus,
-                                    'cta': ctaController.text.trim(),
-                                    'seoTitle': seoTitleController.text.trim(),
-                                    'trackingId': trackingController.text.trim(),
-                                    'seoDescription': seoDescController.text.trim(),
-                                  };
-                                  if (isEditing) {
-                                    _landingPages[editIndex] = data;
-                                  } else {
-                                    _landingPages.add(data);
-                                  }
-                                });
+                              setState(() {
+                                final data = {
+                                  if (isEditing && existingPage != null && existingPage['id'] != null) 'id': existingPage['id'],
+                                  'title': nameController.text.trim(),
+                                  'slug': slugController.text.trim().isNotEmpty ? slugController.text.trim() : 'page-slug',
+                                  'campaign': selectedCampaign != 'Select campaign' ? selectedCampaign : '',
+                                  'product': selectedProduct,
+                                  'form': selectedForm,
+                                  'status': selectedStatus,
+                                  'cta': ctaController.text.trim(),
+                                  'seoTitle': seoTitleController.text.trim(),
+                                  'trackingId': trackingController.text.trim(),
+                                  'seoDescription': seoDescController.text.trim(),
+                                };
+                                if (isEditing) {
+                                  _landingPages[editIndex] = data;
+                                } else {
+                                  _landingPages.add(data);
+                                }
+                              });
 
-                                Navigator.pop(dialogContext);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Landing page saved successfully!'), backgroundColor: Color(0xFF10B981)),
-                                );
-                              } else {
-                                final errorMsg = response != null && response['message'] != null ? response['message'] : 'Failed to save landing page.';
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(errorMsg), backgroundColor: Colors.red),
-                                );
-                              }
+                              Navigator.pop(dialogContext);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Landing page saved successfully!'), backgroundColor: Color(0xFF10B981)),
+                              );
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF005F60),

@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:bazaar_flow/services/api_service.dart';
+import 'package:bazaar_flow/services/dio_client.dart';
+
 import '../home_page/home_page.dart';
+import '../home_page/attendance_service.dart';
+import 'reset_password_screen.dart';
+import 'set_new_password_screen.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -34,84 +39,232 @@ class _LoginPageState extends State<LoginPage> {
 
     setState(() => _isLoading = true);
 
-    // Live API call to your backend
-    final response = await ApiService.login(
-      _emailController.text.trim(),
-      _passwordController.text.trim(),
-    );
+    final String userEmail = _emailController.text.trim();
 
-    if (mounted) {
+    // Live API call to backend
+    try {
+      final response = await ApiService.loginMarketingEmployee(
+        userEmail,
+        _passwordController.text,
+        rememberMe: _rememberMe,
+      );
+      if (!mounted) return;
       setState(() => _isLoading = false);
 
-      if (response != null) {
-        // Successful login: Navigate to HomePage
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(builder: (context) => const HomePage()),
-        );
+      if (response != null && response['success'] == true) {
+        final String loggedInEmail =
+            response['user']?['email']?.toString() ??
+                response['data']?['user']?['email']?.toString() ??
+                userEmail;
+
+        // Initialize AttendanceService session for this specific user
+        await AttendanceService().initializeForUser(loggedInEmail);
+        if (!mounted) return;
+
+        final bool isFirstLogin =
+            response['isFirstLogin'] == true ||
+                response['mustChangePassword'] == true ||
+                response['data']?['isFirstLogin'] == true ||
+                response['data']?['mustChangePassword'] == true;
+
+        if (isFirstLogin) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (context) => SetNewPasswordScreen(
+                email: loggedInEmail,
+                currentPassword: _passwordController.text,
+              ),
+            ),
+          );
+        } else {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (context) => const HomePage()),
+          );
+        }
       } else {
-        // Failed login error message
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Invalid username or password. Please try again.'),
+            content: Text(
+              'Login failed. Please check your credentials and try again.',
+            ),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error.message),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
-  // Forgot Password Dialog Handler
+  // --- Forgot Password Dialog with API Integration ---
   void _showForgotPasswordDialog() {
     final TextEditingController resetEmailController = TextEditingController();
+    bool isResetLoading = false;
 
     showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          title: const Text('Reset Password', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'Enter your registered email address to receive password reset instructions.',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text(
+                'Reset Password',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Enter your registered email address to receive password reset instructions.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: resetEmailController,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: InputDecoration(
+                        hintText: 'Enter your email',
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: resetEmailController,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: InputDecoration(
-                    hintText: 'Enter your email',
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isResetLoading
+                      ? null
+                      : () => Navigator.pop(context),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: Color(0xFF64748B)),
+                  ),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                  ),
+                  onPressed: isResetLoading
+                      ? null
+                      : () async {
+                    final email = resetEmailController.text.trim();
+                    if (email.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Please enter your registered email address',
+                          ),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                      return;
+                    }
+
+                    setDialogState(() => isResetLoading = true);
+
+                    // API call for Forgot Password
+                    try {
+                      final response = await ApiService.forgotPassword(
+                        email,
+                      );
+                      if (!context.mounted) return;
+                      setDialogState(() => isResetLoading = false);
+                      final success = response?['success'] == true;
+                      final message =
+                          response?['message']?.toString() ??
+                              (success
+                                  ? 'Password reset instructions sent.'
+                                  : 'Unable to request a password reset.');
+
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            success
+                                ? '$message Enter the token from your email on the next screen.'
+                                : message,
+                          ),
+                          backgroundColor: success
+                              ? const Color(0xFF0D9488)
+                              : Colors.red,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                      if (success && mounted) {
+                        final data = response?['data'];
+                        final resetUrl =
+                            response?['resetUrl']?.toString() ??
+                                (data is Map
+                                    ? data['resetUrl']?.toString()
+                                    : null);
+                        final token =
+                            response?['resetToken']?.toString() ??
+                                (data is Map
+                                    ? data['resetToken']?.toString()
+                                    : null) ??
+                                (resetUrl == null
+                                    ? ''
+                                    : Uri.tryParse(resetUrl)
+                                    ?.queryParameters['token'] ??
+                                    '');
+                        Navigator.of(this.context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ResetPasswordScreen(
+                              initialToken: token,
+                              initialEmail: resetEmailController.text
+                                  .trim(),
+                            ),
+                          ),
+                        );
+                      }
+                    } on ApiException catch (error) {
+                      if (!context.mounted) return;
+                      setDialogState(() => isResetLoading = false);
+                      Navigator.pop(context);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(error.message),
+                          backgroundColor: Colors.red,
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    }
+                  },
+                  child: isResetLoading
+                      ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2,
+                    ),
+                  )
+                      : const Text(
+                    'Send Link',
+                    style: TextStyle(color: Colors.white),
                   ),
                 ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB)),
-              onPressed: () {
-                Navigator.pop(context);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Password reset link sent to your email.'),
-                    backgroundColor: Color(0xFF0D9488),
-                    behavior: SnackBarBehavior.floating,
-                  ),
-                );
-              },
-              child: const Text('Send Link', style: TextStyle(color: Colors.white)),
-            ),
-          ],
+            );
+          },
         );
       },
     );
@@ -130,25 +283,23 @@ class _LoginPageState extends State<LoginPage> {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             stops: [0.0, 0.45, 1.0],
-            colors: [
-              Color(0xFFD4E4FC),
-              Color(0xFFF1F6FE),
-              Colors.white,
-            ],
+            colors: [Color(0xFFD4E4FC), Color(0xFFF1F6FE), Colors.white],
           ),
         ),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
               physics: const ClampingScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 32.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 28.0,
+                vertical: 32.0,
+              ),
               child: Form(
                 key: _formKey,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // --- Perfect Circular Company Logo Container ---
                     Center(
                       child: Container(
                         width: 80,
@@ -157,7 +308,8 @@ class _LoginPageState extends State<LoginPage> {
                           shape: BoxShape.circle,
                           boxShadow: [
                             BoxShadow(
-                              color: const Color(0xFF2563EB).withValues(alpha: 0.25),
+                              color: const Color(0xFF2563EB)
+                                  .withValues(alpha: 0.25),
                               blurRadius: 18,
                               offset: const Offset(0, 6),
                             ),
@@ -185,8 +337,6 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 18),
-
-                    // --- Welcome Text ---
                     const Center(
                       child: Text(
                         'WELCOME BACK',
@@ -210,8 +360,6 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                     ),
                     const SizedBox(height: 36),
-
-                    // --- Username Field ---
                     const Text(
                       'Username',
                       style: TextStyle(
@@ -231,27 +379,38 @@ class _LoginPageState extends State<LoginPage> {
                       },
                       decoration: InputDecoration(
                         hintText: 'Enter your username',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                        hintStyle: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 14,
+                        ),
                         filled: true,
                         fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: primaryBlue, width: 1.5),
+                          borderSide: const BorderSide(
+                            color: primaryBlue,
+                            width: 1.5,
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(height: 20),
-
-                    // --- Password Field ---
                     const Text(
                       'Password',
                       style: TextStyle(
@@ -272,13 +431,21 @@ class _LoginPageState extends State<LoginPage> {
                       },
                       decoration: InputDecoration(
                         hintText: 'Enter your password',
-                        hintStyle: const TextStyle(color: Color(0xFF94A3B8), fontSize: 14),
+                        hintStyle: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 14,
+                        ),
                         filled: true,
                         fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 14,
+                        ),
                         suffixIcon: IconButton(
                           icon: Icon(
-                            _obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
                             color: const Color(0xFF94A3B8),
                             size: 20,
                           ),
@@ -290,21 +457,26 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(25.0),
-                          borderSide: const BorderSide(color: primaryBlue, width: 1.5),
+                          borderSide: const BorderSide(
+                            color: primaryBlue,
+                            width: 1.5,
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(height: 12),
-
-                    // --- Remember Me & Forgot Password ---
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -316,7 +488,10 @@ class _LoginPageState extends State<LoginPage> {
                               child: Checkbox(
                                 value: _rememberMe,
                                 activeColor: const Color(0xFF10B981),
-                                side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
+                                side: const BorderSide(
+                                  color: Color(0xFF10B981),
+                                  width: 1.2,
+                                ),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(4),
                                 ),
@@ -330,7 +505,10 @@ class _LoginPageState extends State<LoginPage> {
                             const SizedBox(width: 8),
                             const Text(
                               'Remember me',
-                              style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF64748B),
+                              ),
                             ),
                           ],
                         ),
@@ -352,8 +530,6 @@ class _LoginPageState extends State<LoginPage> {
                       ],
                     ),
                     const SizedBox(height: 28),
-
-                    // --- Login Button ---
                     ElevatedButton(
                       onPressed: _isLoading ? null : _handleLogin,
                       style: ElevatedButton.styleFrom(
@@ -369,11 +545,17 @@ class _LoginPageState extends State<LoginPage> {
                           ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
                       )
                           : const Text(
                         'Login',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 32),

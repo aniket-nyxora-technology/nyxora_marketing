@@ -1,60 +1,58 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:http/http.dart' as http;
+
+import 'nyxora_marketing_api_service.dart';
 
 class ApiService {
   static const String baseUrl = 'https://nyxoratechnology.com/api';
   static String? authToken; // <-- Token store karne ke liye static variable
+  static final NyxoraMarketingApiService _authApi = NyxoraMarketingApiService();
 
   static String get authHeader {
     if (authToken == null || authToken!.trim().isEmpty) return '';
-    final cleaned = authToken!.trim().replaceFirst(RegExp(r'^(Bearer\s+)+', caseSensitive: false), '');
+    final cleaned = authToken!.trim().replaceFirst(
+      RegExp(r'^(Bearer\s+)+', caseSensitive: false),
+      '',
+    );
     return 'Bearer $cleaned';
   }
 
   // --- 1. Login API ---
-  static Future<Map<String, dynamic>?> login(String email,
-      String password) async {
-    try {
-      final response = await http.post(
-        Uri.parse('$baseUrl/marketing/auth/login'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: jsonEncode({'email': email, 'password': password}),
-      );
-
-      print('Login Response Status: ${response.statusCode}');
-      print('Login Response Body: ${response.body}');
-
-      if (response.statusCode == 200 || response.statusCode == 201) {
-        final data = jsonDecode(response.body);
-
-        // Server response se token ko extract karke save karna
-        // (Aapke backend ke response key ke mutabiq ise 'token' ya 'access_token' rakha gaya hai)
-        if (data['token'] != null) {
-          authToken = data['token'];
-        } else if (data['access_token'] != null) {
-          authToken = data['access_token'];
-        } else if (data['data'] != null && data['data']['token'] != null) {
-          authToken = data['data']['token'];
-        }
-
-        return data;
-      }
-      return null;
-    } catch (e) {
-      print('Login Error: $e');
-      return null;
-    }
+  static Future<Map<String, dynamic>?> login(
+    String email,
+    String password, {
+    bool rememberMe = false,
+  }) async {
+    final response = await _authApi.login(
+      email: email,
+      password: password,
+      rememberMe: rememberMe,
+    );
+    authToken = response.token;
+    return response.toJson();
   }
 
-  // --- 2. GET Attendance Status ---
+  static Future<Map<String, dynamic>?> loginMarketingEmployee(
+    String email,
+    String password, {
+    bool rememberMe = false,
+  }) async {
+    final response = await _authApi.loginMarketingEmployee(
+      email: email,
+      password: password,
+      rememberMe: rememberMe,
+    );
+    authToken = response.token;
+    return response.toJson();
+  }
+
+  // --- 2. GET Attendance Status (via OpenAPI /marketing/attendance/biometric) ---
   static Future<Map<String, dynamic>?> getAttendanceStatus() async {
     try {
       final response = await http.get(
-        Uri.parse('$baseUrl/marketing/attendance/status'),
+        Uri.parse('$baseUrl/marketing/attendance/biometric'),
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -62,12 +60,46 @@ class ApiService {
         },
       );
 
+      print('Attendance Biometric Status Code: ${response.statusCode}');
+      print('Attendance Biometric Status Body: ${response.body}');
+
       if (response.statusCode == 200) {
-        return jsonDecode(response.body);
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
       }
       return null;
     } catch (e) {
       print('Get Attendance Error: $e');
+      return null;
+    }
+  }
+
+  // --- 2b. GET Full Attendance Records (via /marketing/attendance) ---
+  static Future<Map<String, dynamic>?> getAttendanceRecords() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/marketing/attendance'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (authHeader.isNotEmpty) 'Authorization': authHeader,
+        },
+      );
+
+      print('Attendance Records Status Code: ${response.statusCode}');
+      print('Attendance Records Body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+      return null;
+    } catch (e) {
+      print('Get Attendance Records Error: $e');
       return null;
     }
   }
@@ -80,10 +112,13 @@ class ApiService {
     int? attendanceId,
     String remarks = "Out Location: Office Gate",
     String? biometricImagePath,
-    double faceSimilarity = 0.85,
+    double faceSimilarity = 0.95,
+    String deviceId = 'mobile-app',
+    String? employeeId,
+    String? profilePhotoUrl,
   }) async {
     try {
-      final uri = Uri.parse('$baseUrl/marketing/attendance');
+      final uri = Uri.parse('$baseUrl/marketing/attendance/biometric');
       final request = http.MultipartRequest('POST', uri);
 
       // Headers
@@ -92,32 +127,48 @@ class ApiService {
         request.headers['Authorization'] = authHeader;
       }
 
-      // Fields
-      request.fields['action'] = action;
+      // Fields matching OpenAPI Spec
+      request.fields['deviceId'] = deviceId;
+      request.fields['action'] = action == 'punchin'
+          ? 'checkin'
+          : (action == 'punchout' ? 'checkout' : action);
       request.fields['latitude'] = latitude.toString();
       request.fields['longitude'] = longitude.toString();
-      request.fields['attendanceId'] = (attendanceId ?? 123).toString();
-      request.fields['remarks'] = remarks;
+      request.fields['faceMatch'] = 'true';
       request.fields['faceSimilarity'] = faceSimilarity.toString();
+      request.fields['timestamp'] = DateTime.now().toUtc().toIso8601String();
+      if (attendanceId != null) {
+        request.fields['attendanceId'] = attendanceId.toString();
+      }
+      request.fields['remarks'] = remarks;
 
-      // Biometric image file upload
+      // Add employee ID and profile photo for face verification
+      if (employeeId != null && employeeId.isNotEmpty) {
+        request.fields['employeeId'] = employeeId;
+      }
+      if (profilePhotoUrl != null && profilePhotoUrl.isNotEmpty) {
+        request.fields['profilePhotoUrl'] = profilePhotoUrl;
+      }
+
+      // Biometric image file upload (Key must be 'imageFile' per OpenAPI spec)
       if (biometricImagePath != null && biometricImagePath.isNotEmpty) {
         final file = File(biometricImagePath);
         if (await file.exists()) {
           request.files.add(
-            await http.MultipartFile.fromPath(
-              'biometricImage',
-              biometricImagePath,
-            ),
+            await http.MultipartFile.fromPath('imageFile', biometricImagePath),
           );
         } else {
-          print('Warning: biometricImage file does not exist at $biometricImagePath');
+          print(
+            'Warning: biometricImage file does not exist at $biometricImagePath',
+          );
         }
       }
 
       print('Sending Multipart Attendance POST to: $uri');
       print('Fields: ${request.fields}');
-      print('Files attached: ${request.files.map((f) => '${f.field} (${f.length} bytes)').toList()}');
+      print(
+        'Files attached: ${request.files.map((f) => '${f.field} (${f.length} bytes)').toList()}',
+      );
 
       final streamedResponse = await request.send();
       final response = await http.Response.fromStream(streamedResponse);
@@ -132,24 +183,47 @@ class ApiService {
             return {
               ...decoded,
               'statusCode': response.statusCode,
+              'success':
+                  response.statusCode == 200 ||
+                  response.statusCode == 201 ||
+                  (decoded['success'] == true),
             };
           }
         } catch (_) {}
       }
 
-      final isSuccess = response.statusCode == 200 || response.statusCode == 201;
+      final isSuccess =
+          response.statusCode == 200 || response.statusCode == 201;
       return {
         'success': isSuccess,
         'statusCode': response.statusCode,
-        'message': isSuccess ? 'Attendance recorded successfully' : 'Failed with status ${response.statusCode}',
+        'message': isSuccess
+            ? 'Attendance recorded successfully'
+            : 'Failed with status ${response.statusCode}',
       };
     } catch (e) {
       print('Mark Attendance Exception: $e');
-      return {
-        'success': false,
-        'message': e.toString(),
-      };
+      return {'success': false, 'message': e.toString()};
     }
+  }
+
+  // --- 3b. POST Biometric Attendance via Face Scanner ---
+  static Future<Map<String, dynamic>?> submitBiometricAttendanceApi({
+    required String action, // "checkin" ya "checkout"
+    required String imagePath,
+    String deviceId = 'mobile-app',
+    double latitude = 0.0,
+    double longitude = 0.0,
+    double faceSimilarity = 0.95,
+  }) async {
+    return markAttendance(
+      action: action,
+      biometricImagePath: imagePath,
+      deviceId: deviceId,
+      latitude: latitude,
+      longitude: longitude,
+      faceSimilarity: faceSimilarity,
+    );
   }
 
   static Future<Map<String, dynamic>?> getDashboardData() async {
@@ -179,28 +253,7 @@ class ApiService {
 
   // --- 5. GET User Profile ---
   static Future<Map<String, dynamic>?> getProfile() async {
-    try {
-      final response = await http.get(
-        Uri.parse('$baseUrl/marketing/profile'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'Authorization': 'Bearer ${authToken ?? ""}',
-          // Make sure 'Bearer ' is not duplicated elsewhere
-        },
-      );
-
-      print('Profile Response Status: ${response.statusCode}');
-      print('Profile Response Body: ${response.body}');
-
-      if (response.statusCode == 200) {
-        return jsonDecode(response.body);
-      }
-      return null;
-    } catch (e) {
-      print('Get Profile Error: $e');
-      return null;
-    }
+    return _authApi.getProfile();
   }
 
   // --- 5b. Update User Profile ---
@@ -221,7 +274,6 @@ class ApiService {
       return false;
     }
   }
-
 
   // --- 6. GET Analytics Data---
   static Future<Map<String, dynamic>?> getAnalytics() async {
@@ -249,7 +301,6 @@ class ApiService {
     }
   }
 
-
   // --- 7. GET Accounts Data---
   static Future<Map<String, dynamic>?> getAccounts() async {
     try {
@@ -275,7 +326,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- 8. POST Create Marketing Account ---
   static Future<Map<String, dynamic>?> createAccount({
@@ -328,7 +378,6 @@ class ApiService {
     }
   }
 
-
   // --- 9. DELETE Marketing Account ---
   static Future<bool> deleteAccount(int accountId) async {
     try {
@@ -347,7 +396,8 @@ class ApiService {
       print('Account DELETE Status: ${response.statusCode}');
       print('Account DELETE Body: ${response.body}');
 
-      if (response.statusCode == 200 || response.statusCode == 201 ||
+      if (response.statusCode == 200 ||
+          response.statusCode == 201 ||
           response.statusCode == 204) {
         return true;
       }
@@ -358,8 +408,7 @@ class ApiService {
     }
   }
 
-
-// --- 10. GET Campaigns List ---
+  // --- 10. GET Campaigns List ---
   static Future<Map<String, dynamic>?> getCampaigns() async {
     try {
       final response = await http.get(
@@ -389,21 +438,20 @@ class ApiService {
     required String name,
     required String code,
     required String status,
-    required String objective,
+    required int objectiveId,
     required String campaignType,
-    required String product,
-    required String channel,
-    required String startDate,
+    required int productId,
+    required int channelId,
+    required String startDate, // Send as ISO string or YYYY-MM-DD
     required String endDate,
     required double budget,
     required double dailyBudget,
     required double actualSpend,
     required double expectedRevenue,
     required double actualRevenue,
-    required String owner,
+    required int ownerId,
     required String targetAudience,
     required String region,
-    required int adAccountId,
   }) async {
     try {
       final uri = Uri.parse('$baseUrl/marketing/campaigns');
@@ -411,10 +459,10 @@ class ApiService {
         'name': name,
         'code': code,
         'status': status,
-        'objective': objective,
+        'objectiveId': objectiveId,
         'campaignType': campaignType,
-        'product': product,
-        'channel': channel,
+        'productId': productId,
+        'channelId': channelId,
         'startDate': startDate,
         'endDate': endDate,
         'budget': budget,
@@ -422,10 +470,9 @@ class ApiService {
         'actualSpend': actualSpend,
         'expectedRevenue': expectedRevenue,
         'actualRevenue': actualRevenue,
-        'owner': owner,
+        'ownerId': ownerId,
         'targetAudience': targetAudience,
         'region': region,
-        'adAccountId': adAccountId,
       });
 
       print('Sending Campaign POST to: $uri');
@@ -447,7 +494,6 @@ class ApiService {
       if (response.statusCode == 200 || response.statusCode == 201) {
         return jsonDecode(response.body);
       } else {
-        // Return decoded body so we can see the exact error message from server
         return jsonDecode(response.body);
       }
     } catch (e) {
@@ -456,6 +502,199 @@ class ApiService {
     }
   }
 
+  static Future<Map<String, dynamic>?> updateCampaign(
+    Map<String, dynamic> campaign,
+  ) async {
+    final response = await http.patch(
+      Uri.parse('$baseUrl/marketing/campaigns'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': '****** ?? ""}',
+      },
+      body: jsonEncode(campaign),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> deleteCampaign(int id) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/marketing/campaigns')
+          .replace(queryParameters: {'id': id.toString()}),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<dynamic> getProducts() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/products'),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body);
+  }
+
+  static Future<dynamic> getMarketingUsers() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/marketing/users'),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body);
+  }
+
+  static Future<Map<String, dynamic>?> getCampaignAdSets(int campaignId) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/marketing/ad-sets')
+          .replace(queryParameters: {'campaignId': campaignId.toString()}),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> createCampaignAdSet({
+    required int campaignId,
+    required String name,
+    required double budget,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/marketing/ad-sets'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': '****** ?? ""}',
+      },
+      body: jsonEncode({
+        'campaignId': campaignId,
+        'name': name,
+        'budget': budget,
+      }),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> deleteCampaignAdSet(int id) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/marketing/ad-sets')
+          .replace(queryParameters: {'id': id.toString()}),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> getCampaignAds({
+    int? campaignId,
+    int? adSetId,
+  }) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/marketing/ads').replace(
+        queryParameters: {
+          if (campaignId != null) 'campaignId': campaignId.toString(),
+          if (adSetId != null) 'adSetId': adSetId.toString(),
+        },
+      ),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> createCampaignAd({
+    required int adSetId,
+    required String name,
+    required String creativeUrl,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/marketing/ads'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': '****** ?? ""}',
+      },
+      body: jsonEncode({
+        'adSetId': adSetId,
+        'name': name,
+        'creativeUrl': creativeUrl,
+      }),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> updateCampaignAdMetrics({
+    required int id,
+    required double spend,
+    required int impressions,
+    required int clicks,
+    required int leads,
+    required int conversions,
+    required double revenue,
+  }) async {
+    final response = await http.patch(
+      Uri.parse('$baseUrl/marketing/ads'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': '****** ?? ""}',
+      },
+      body: jsonEncode({
+        'id': id,
+        'spend': spend,
+        'impressions': impressions,
+        'clicks': clicks,
+        'leads': leads,
+        'conversions': conversions,
+        'revenue': revenue,
+      }),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> getCampaignAdData(int adId) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/marketing/ads/data')
+          .replace(queryParameters: {'adId': adId.toString()}),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> addCampaignAdData({
+    required int adId,
+    required DateTime recordedDate,
+    required double spend,
+    required int impressions,
+    required int clicks,
+    required int leads,
+    required int conversions,
+    required double revenue,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/marketing/ads/data'),
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': '****** ?? ""}',
+      },
+      body: jsonEncode({
+        'adId': adId,
+        'recordedDate': recordedDate.toIso8601String(),
+        'spend': spend,
+        'impressions': impressions,
+        'clicks': clicks,
+        'leads': leads,
+        'conversions': conversions,
+        'revenue': revenue,
+      }),
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  static Future<Map<String, dynamic>?> deleteCampaignAd(int id) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/marketing/ads')
+          .replace(queryParameters: {'id': id.toString()}),
+      headers: {'Accept': 'application/json', 'Authorization': '****** ?? ""}'},
+    );
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
 
   // --- 12. GET End-of-Day Report ---
   static Future<Map<String, dynamic>?> getEndOfDay() async {
@@ -525,7 +764,6 @@ class ApiService {
     }
   }
 
-
   // --- 14. GET Start of Day ---
   static Future<Map<String, dynamic>?> getStartOfDay() async {
     try {
@@ -551,8 +789,9 @@ class ApiService {
   }
 
   // --- 15. POST Create Start of Day ---
-  static Future<Map<String, dynamic>?> createStartOfDay(
-      {required String plan}) async {
+  static Future<Map<String, dynamic>?> createStartOfDay({
+    required String plan,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/start-of-day'),
@@ -577,8 +816,9 @@ class ApiService {
   }
 
   // --- 16. PATCH Update Start of Day ---
-  static Future<Map<String, dynamic>?> updateStartOfDay(
-      {required String plan}) async {
+  static Future<Map<String, dynamic>?> updateStartOfDay({
+    required String plan,
+  }) async {
     try {
       final response = await http.patch(
         Uri.parse('$baseUrl/marketing/start-of-day'),
@@ -601,7 +841,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- 17. GET Marketing Projects ---
   static Future<Map<String, dynamic>?> getProjects() async {
@@ -641,10 +880,7 @@ class ApiService {
           'Accept': 'application/json',
           'Authorization': 'Bearer ${authToken ?? ""}',
         },
-        body: jsonEncode({
-          'name': name,
-          'description': description,
-        }),
+        body: jsonEncode({'name': name, 'description': description}),
       );
 
       print('Projects POST Status: ${response.statusCode}');
@@ -659,7 +895,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- 19. GET Help Desk Records ---
   static Future<Map<String, dynamic>?> getHelpDesk() async {
@@ -699,10 +934,7 @@ class ApiService {
           'Accept': 'application/json',
           'Authorization': 'Bearer ${authToken ?? ""}',
         },
-        body: jsonEncode({
-          'subject': subject,
-          'description': description,
-        }),
+        body: jsonEncode({'subject': subject, 'description': description}),
       );
 
       print('Help Desk POST Status: ${response.statusCode}');
@@ -717,7 +949,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- 21. GET Marketing Assets ---
   static Future<Map<String, dynamic>?> getAssets() async {
@@ -758,11 +989,7 @@ class ApiService {
           'Accept': 'application/json',
           'Authorization': 'Bearer ${authToken ?? ""}',
         },
-        body: jsonEncode({
-          'name': name,
-          'type': type,
-          'url': url,
-        }),
+        body: jsonEncode({'name': name, 'type': type, 'url': url}),
       );
 
       print('Assets POST Status: ${response.statusCode}');
@@ -777,7 +1004,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- GET Marketing Landing Pages ---
   static Future<Map<String, dynamic>?> getLandingPages() async {
@@ -804,7 +1030,6 @@ class ApiService {
     }
   }
 
-
   // --- POST Create Landing Page ---
   static Future<Map<String, dynamic>?> createLandingPage({
     required String name,
@@ -819,8 +1044,12 @@ class ApiService {
     required String seoDescription,
   }) async {
     try {
-      final cleanCampaign = campaign.startsWith('Select') ? 'Lead Generation' : campaign;
-      final cleanProduct = product.startsWith('Select') ? 'CRM Software' : product;
+      final cleanCampaign = campaign.startsWith('Select')
+          ? 'Lead Generation'
+          : campaign;
+      final cleanProduct = product.startsWith('Select')
+          ? 'CRM Software'
+          : product;
       final cleanForm = form.startsWith('Select') ? 'Website Lead Form' : form;
 
       final bodyData = {
@@ -863,6 +1092,53 @@ class ApiService {
     }
   }
 
+  // --- PATCH Update Landing Page ---
+  static Future<Map<String, dynamic>?> updateLandingPage(Map<String, dynamic> data) async {
+    try {
+      final response = await http.patch(
+        Uri.parse('$baseUrl/marketing/landing-pages'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+        body: jsonEncode(data),
+      );
+
+      print('Landing Pages PATCH Status: ${response.statusCode}');
+      print('Landing Pages PATCH Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Update Landing Page Error: $e');
+      return null;
+    }
+  }
+
+  // --- DELETE Landing Page ---
+  static Future<bool> deleteLandingPage(int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/marketing/landing-pages').replace(queryParameters: {'id': id.toString()}),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+
+      print('Landing Pages DELETE Status: ${response.statusCode}');
+      print('Landing Pages DELETE Body: ${response.body}');
+
+      return response.statusCode == 200 || response.statusCode == 204;
+    } catch (e) {
+      print('Delete Landing Page Error: $e');
+      return false;
+    }
+  }
 
   // --- GET Marketing Channels ---
   static Future<Map<String, dynamic>?> getChannels() async {
@@ -888,7 +1164,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- GET Marketing Tasks ---
   static Future<Map<String, dynamic>?> getTasks() async {
@@ -926,10 +1201,10 @@ class ApiService {
     try {
       final Map<String, dynamic> bodyData = {
         'title': title,
-        'description': ?description,
-        'priority': ?priority,
-        'status': ?status,
-        'dueDate': ?dueDate,
+        'description': description,
+        'priority': priority,
+        'status': status,
+        'dueDate': dueDate,
       };
 
       final response = await http.post(
@@ -955,7 +1230,6 @@ class ApiService {
     }
   }
 
-
   // --- 21. GET Email Campaigns ---
   static Future<Map<String, dynamic>?> getEmailCampaigns() async {
     try {
@@ -980,7 +1254,10 @@ class ApiService {
   }
 
   // --- 22. POST Create Email Campaign ---
-  static Future<Map<String, dynamic>?> createEmailCampaign({required String name, required String subject}) async {
+  static Future<Map<String, dynamic>?> createEmailCampaign({
+    required String name,
+    required String subject,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/email-campaigns'),
@@ -1027,7 +1304,10 @@ class ApiService {
   }
 
   // --- 24. POST Create Email Provider ---
-  static Future<Map<String, dynamic>?> createEmailProvider({required String name, required String providerType}) async {
+  static Future<Map<String, dynamic>?> createEmailProvider({
+    required String name,
+    required String providerType,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/email-providers'),
@@ -1074,7 +1354,10 @@ class ApiService {
   }
 
   // --- 26. POST Create Email Resource ---
-  static Future<Map<String, dynamic>?> createEmailResource({required String title, required String link}) async {
+  static Future<Map<String, dynamic>?> createEmailResource({
+    required String title,
+    required String link,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/email-resources'),
@@ -1096,7 +1379,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- 27. GET SMS Campaigns ---
   static Future<Map<String, dynamic>?> getSmsCampaigns() async {
@@ -1122,7 +1404,10 @@ class ApiService {
   }
 
   // --- 28. POST Create SMS Campaign ---
-  static Future<Map<String, dynamic>?> createSmsCampaign({required String name, required String message}) async {
+  static Future<Map<String, dynamic>?> createSmsCampaign({
+    required String name,
+    required String message,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/sms-campaigns'),
@@ -1169,7 +1454,10 @@ class ApiService {
   }
 
   // --- 30. POST Create SMS Provider ---
-  static Future<Map<String, dynamic>?> createSmsProvider({required String name, required String providerType}) async {
+  static Future<Map<String, dynamic>?> createSmsProvider({
+    required String name,
+    required String providerType,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/sms-providers'),
@@ -1216,7 +1504,10 @@ class ApiService {
   }
 
   // --- 32. POST Create SMS Resource ---
-  static Future<Map<String, dynamic>?> createSmsResource({required String title, required String link}) async {
+  static Future<Map<String, dynamic>?> createSmsResource({
+    required String title,
+    required String link,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/sms-resources'),
@@ -1239,8 +1530,7 @@ class ApiService {
     }
   }
 
-
-// --- 33. GET WhatsApp Campaigns ---
+  // --- 33. GET WhatsApp Campaigns ---
   static Future<Map<String, dynamic>?> getWhatsappCampaigns() async {
     try {
       final response = await http.get(
@@ -1264,7 +1554,10 @@ class ApiService {
   }
 
   // --- 34. POST Create WhatsApp Campaign ---
-  static Future<Map<String, dynamic>?> createWhatsappCampaign({required String name, required String message}) async {
+  static Future<Map<String, dynamic>?> createWhatsappCampaign({
+    required String name,
+    required String message,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/whatsapp-campaigns'),
@@ -1311,7 +1604,10 @@ class ApiService {
   }
 
   // --- 36. POST Create WhatsApp Provider ---
-  static Future<Map<String, dynamic>?> createWhatsappProvider({required String name, required String providerType}) async {
+  static Future<Map<String, dynamic>?> createWhatsappProvider({
+    required String name,
+    required String providerType,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/whatsapp-providers'),
@@ -1358,7 +1654,10 @@ class ApiService {
   }
 
   // --- 38. POST Create WhatsApp Template ---
-  static Future<Map<String, dynamic>?> createWhatsappTemplate({required String name, required String content}) async {
+  static Future<Map<String, dynamic>?> createWhatsappTemplate({
+    required String name,
+    required String content,
+  }) async {
     try {
       final response = await http.post(
         Uri.parse('$baseUrl/marketing/whatsapp-templates'),
@@ -1380,7 +1679,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- GET Marketing Platforms ---
   static Future<Map<String, dynamic>?> getPlatforms() async {
@@ -1419,9 +1717,7 @@ class ApiService {
           'Accept': 'application/json',
           'Authorization': 'Bearer ${authToken ?? ""}',
         },
-        body: jsonEncode({
-          'name': name,
-        }),
+        body: jsonEncode({'name': name}),
       );
 
       print('Platforms POST Status: ${response.statusCode}');
@@ -1436,7 +1732,6 @@ class ApiService {
       return null;
     }
   }
-
 
   // --- GET Campaign Objectives ---
   static Future<Map<String, dynamic>?> getObjectives() async {
@@ -1469,10 +1764,7 @@ class ApiService {
     String status = 'ACTIVE',
   }) async {
     try {
-      final bodyData = {
-        'name': name,
-        'status': status,
-      };
+      final bodyData = {'name': name, 'status': status};
 
       print('Objective POST Payload: ${jsonEncode(bodyData)}');
 
@@ -1499,8 +1791,7 @@ class ApiService {
     }
   }
 
-
-// --- GET Campaign Types ---
+  // --- GET Campaign Types ---
   static Future<Map<String, dynamic>?> getCampaignTypes() async {
     try {
       final response = await http.get(
@@ -1565,8 +1856,7 @@ class ApiService {
     }
   }
 
-
-// --- GET Lead Capture Forms ---
+  // --- GET Lead Capture Forms ---
   static Future<Map<String, dynamic>?> getLeadCaptureForms() async {
     try {
       final response = await http.get(
@@ -1598,11 +1888,7 @@ class ApiService {
     required List<Map<String, dynamic>> fields,
   }) async {
     try {
-      final bodyData = {
-        'name': name,
-        'status': status,
-        'fields': fields,
-      };
+      final bodyData = {'name': name, 'status': status, 'fields': fields};
 
       print('Lead Capture Form POST Payload: ${jsonEncode(bodyData)}');
 
@@ -1629,6 +1915,163 @@ class ApiService {
     }
   }
 
+  // --- PATCH Update Lead Capture Form ---
+  static Future<Map<String, dynamic>?> updateLeadCaptureForm(Map<String, dynamic> data) async {
+    try {
+      final response = await http.patch(
+        Uri.parse('$baseUrl/marketing/lead-capture/forms'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+        body: jsonEncode(data),
+      );
+
+      print('Lead Capture Forms PATCH Status: ${response.statusCode}');
+      print('Lead Capture Forms PATCH Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Update Lead Capture Form Error: $e');
+      return null;
+    }
+  }
+
+  // --- DELETE Lead Capture Form ---
+  static Future<bool> deleteLeadCaptureForm(int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/marketing/lead-capture/forms').replace(queryParameters: {'id': id.toString()}),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+
+      print('Lead Capture Forms DELETE Status: ${response.statusCode}');
+      print('Lead Capture Forms DELETE Body: ${response.body}');
+
+      return response.statusCode == 200 || response.statusCode == 204;
+    } catch (e) {
+      print('Delete Lead Capture Form Error: $e');
+      return false;
+    }
+  }
+
+  // --- GET Captured Leads ---
+  static Future<Map<String, dynamic>?> getCapturedLeads({
+    int? id,
+    int? employeeId,
+    String? startDate,
+    String? endDate,
+  }) async {
+    try {
+      final queryParams = <String, String>{};
+      if (id != null) queryParams['id'] = id.toString();
+      if (employeeId != null) queryParams['employeeId'] = employeeId.toString();
+      if (startDate != null) queryParams['startDate'] = startDate;
+      if (endDate != null) queryParams['endDate'] = endDate;
+
+      final response = await http.get(
+        Uri.parse('$baseUrl/marketing/lead-capture/leads').replace(queryParameters: queryParams),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+
+      print('Captured Leads GET Status: ${response.statusCode}');
+      print('Captured Leads GET Body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+      return null;
+    } catch (e) {
+      print('Get Captured Leads Error: $e');
+      return null;
+    }
+  }
+
+  // --- POST Create Captured Lead ---
+  static Future<Map<String, dynamic>?> createCapturedLead(Map<String, dynamic> data) async {
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/marketing/lead-capture/leads'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+        body: jsonEncode(data),
+      );
+
+      print('Captured Leads POST Status: ${response.statusCode}');
+      print('Captured Leads POST Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Create Captured Lead Error: $e');
+      return null;
+    }
+  }
+
+  // --- PATCH Update Captured Lead ---
+  static Future<Map<String, dynamic>?> updateCapturedLead(Map<String, dynamic> data) async {
+    try {
+      final response = await http.patch(
+        Uri.parse('$baseUrl/marketing/lead-capture/leads'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+        body: jsonEncode(data),
+      );
+
+      print('Captured Leads PATCH Status: ${response.statusCode}');
+      print('Captured Leads PATCH Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Update Captured Lead Error: $e');
+      return null;
+    }
+  }
+
+  // --- DELETE Captured Lead ---
+  static Future<bool> deleteCapturedLead(int id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/marketing/lead-capture/leads').replace(queryParameters: {'id': id.toString()}),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+
+      print('Captured Leads DELETE Status: ${response.statusCode}');
+      print('Captured Leads DELETE Body: ${response.body}');
+
+      return response.statusCode == 200 || response.statusCode == 204;
+    } catch (e) {
+      print('Delete Captured Lead Error: $e');
+      return false;
+    }
+  }
 
   // --- GET Payroll Records ---
   static Future<Map<String, dynamic>?> getPayroll() async {
@@ -1651,6 +2094,246 @@ class ApiService {
       return jsonDecode(response.body);
     } catch (e) {
       print('Get Payroll Error: $e');
+      return null;
+    }
+  }
+
+  // --- Forgot Password API ---
+  static Future<Map<String, dynamic>?> forgotPassword(String email) async {
+    return _authApi.forgotPassword(email: email);
+  }
+
+  static Future<Map<String, dynamic>> requestMarketingPasswordReset(
+    String email,
+  ) {
+    return _authApi.requestMarketingPasswordReset(email: email);
+  }
+
+  static Future<Map<String, dynamic>> resetMarketingPassword({
+    required String email,
+    String? currentPassword,
+    String? resetCode,
+    String? newPassword,
+  }) {
+    return _authApi.resetMarketingPassword(
+      email: email,
+      currentPassword: currentPassword,
+      resetCode: resetCode,
+      newPassword: newPassword,
+    );
+  }
+
+  // --- Reset Password API ---
+  static Future<Map<String, dynamic>> resetPassword({
+    required String token,
+    required String newPassword,
+    String? confirmPassword,
+  }) async {
+    return _authApi.resetPassword(
+      token: token,
+      newPassword: newPassword,
+      confirmPassword: confirmPassword,
+    );
+  }
+
+  static Future<Map<String, dynamic>> setFirstLoginPassword({
+    required String password,
+    required String confirmPassword,
+  }) {
+    return _authApi.setPassword(
+      password: password,
+      confirmPassword: confirmPassword,
+    );
+  }
+
+  static Future<Map<String, dynamic>> verifyAuthToken(String token) {
+    return _authApi.verifyToken(token);
+  }
+
+  static Future<Map<String, dynamic>> getMarketingPermissions() {
+    return _authApi.getPermissions();
+  }
+
+  static Future<Map<String, dynamic>> lookupMarketingEmployee(String email) {
+    return _authApi.lookupMarketingEmployee(email: email);
+  }
+
+  // --- GET Resignation Status ---
+  static Future<Map<String, dynamic>?> getResignationStatus() async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/marketing/resignation'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+      print('Get Resignation Status: ${response.statusCode}');
+      print('Get Resignation Body: ${response.body}');
+      if (response.statusCode == 200) {
+        return jsonDecode(response.body);
+      }
+      return null;
+    } catch (e) {
+      print('Get Resignation Error: $e');
+      return null;
+    }
+  }
+
+  // --- POST Submit Resignation ---
+  static Future<Map<String, dynamic>?> submitResignationApi({
+    required int employeeId,
+    required String reasonCategory,
+    required String lastWorkingDay,
+    required String detailedReason,
+    required bool earlyReliefRequested,
+    required bool agreementConfirmed,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/marketing/resignation');
+      final bodyData = {
+        'employeeId': employeeId,
+        'reasonCategory': reasonCategory,
+        'lastWorkingDay': lastWorkingDay,
+        'detailedReason': detailedReason,
+        'earlyReliefRequested': earlyReliefRequested,
+        'agreementConfirmed': agreementConfirmed,
+      };
+
+      print('Submit Resignation Payload: ${jsonEncode(bodyData)}');
+
+      final response = await http.post(
+        uri,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+        body: jsonEncode(bodyData),
+      );
+
+      print('Submit Resignation Status: ${response.statusCode}');
+      print('Submit Resignation Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Submit Resignation Error: $e');
+      return null;
+    }
+  }
+
+  // --- DELETE Withdraw Resignation ---
+  static Future<Map<String, dynamic>?> withdrawResignationApi() async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/marketing/resignation'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ${authToken ?? ""}',
+        },
+      );
+
+      print('Withdraw Resignation Status: ${response.statusCode}');
+      print('Withdraw Resignation Body: ${response.body}');
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return jsonDecode(response.body);
+      }
+      return jsonDecode(response.body);
+    } catch (e) {
+      print('Withdraw Resignation Error: $e');
+      return null;
+    }
+  }
+
+  // --- GET Marketing Notifications ---
+  static Future<Map<String, dynamic>?> getNotifications({
+    bool unreadOnly = false,
+  }) async {
+    try {
+      final response = await http.get(
+        Uri.parse('$baseUrl/marketing/notifications')
+            .replace(queryParameters: {'unreadOnly': unreadOnly.toString()}),
+        headers: {
+          'accept': '*/*',
+          if (authHeader.isNotEmpty) 'Authorization': authHeader,
+        },
+      );
+      print('Notifications GET Status: ${response.statusCode}');
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) return decoded;
+        throw const FormatException(
+          'Notifications response must be an object.',
+        );
+      }
+      return null;
+    } catch (e) {
+      print('Get Notifications Error: $e');
+      return null;
+    }
+  }
+
+  // --- PATCH Mark Notification as Read ---
+  static Future<Map<String, dynamic>?> markNotificationAsRead({
+    String? notificationId,
+    required bool all,
+  }) async {
+    try {
+      final bodyData = <String, dynamic>{'all': all};
+      if (notificationId != null) {
+        bodyData['notificationId'] = notificationId;
+      }
+
+      final response = await http.patch(
+        Uri.parse('$baseUrl/marketing/notifications'),
+        headers: {
+          'accept': '*/*',
+          'Content-Type': 'application/json',
+          if (authHeader.isNotEmpty) 'Authorization': authHeader,
+        },
+        body: jsonEncode(bodyData),
+      );
+      print('Mark Notification Status: ${response.statusCode}');
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) return decoded;
+        throw const FormatException(
+          'Mark notification response must be an object.',
+        );
+      }
+      return null;
+    } catch (e) {
+      print('Mark Notification Error: $e');
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> deleteNotification(String id) async {
+    try {
+      final response = await http.delete(
+        Uri.parse('$baseUrl/notifications')
+            .replace(queryParameters: {'id': id}),
+        headers: {
+          'accept': '*/*',
+          if (authHeader.isNotEmpty) 'Authorization': authHeader,
+        },
+      );
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) return decoded;
+        throw const FormatException(
+          'Delete notification response must be an object.',
+        );
+      }
+      return null;
+    } catch (e) {
+      print('Delete Notification Error: $e');
       return null;
     }
   }

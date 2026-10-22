@@ -1,244 +1,255 @@
 import 'package:flutter/material.dart';
 
+import 'employee_data_service.dart';
+
 class ContactSupportDetailPage extends StatefulWidget {
   const ContactSupportDetailPage({super.key});
 
   @override
-  State<ContactSupportDetailPage> createState() => _ContactSupportDetailPageState();
+  State<ContactSupportDetailPage> createState() =>
+      _ContactSupportDetailPageState();
 }
 
 class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
-  // List of raised support tickets
-  final List<Map<String, String>> _tickets = [
-    {
-      'id': 'TCK-8841',
-      'category': 'Payroll & Salary',
-      'subject': 'TDS deduction discrepancy in August slip',
-      'description': 'My TDS deduction for August shows ₹4,500 which is higher than declared investment proofs submitted last week. Please review.',
-      'status': 'In Progress',
-      'date': 'Sep 02, 2026',
-    },
-    {
-      'id': 'TCK-8720',
-      'category': 'IT & Hardware',
-      'subject': 'VPN connection timeout issue',
-      'description': 'Unable to connect to office local server via office VPN since morning. Keeps throwing Gateway Timeout error.',
-      'status': 'Resolved',
-      'date': 'Aug 25, 2026',
-    },
-  ];
-
-  void _showRaiseTicketModal(BuildContext context) {
+  void _openRaiseTicketModal(BuildContext context) {
     String selectedCategory = 'Payroll & Salary';
-    final TextEditingController subjectController = TextEditingController();
-    final TextEditingController descriptionController = TextEditingController();
+    final subjectCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(context).viewInsets.bottom,
-            left: 20,
-            right: 20,
-            top: 20,
-          ),
-          child: StatefulBuilder(
-            builder: (context, setModalState) {
-              return ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: (MediaQuery.of(context).size.height - MediaQuery.of(context).viewInsets.bottom) * 0.85,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  const Text(
-                    'Raise Support Ticket',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Issue Category', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFFCBD5E1)),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: DropdownButton<String>(
-                      value: selectedCategory,
-                      isExpanded: true,
-                      underline: const SizedBox(),
-                      items: ['Payroll & Salary', 'IT & Hardware', 'HR & Policy', 'Assets & Infrastructure']
-                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 13))))
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setModalState(() => selectedCategory = val);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Subject', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: subjectController,
-                    decoration: const InputDecoration(
-                      hintText: 'Brief summary of the issue...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text('Description', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: descriptionController,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      hintText: 'Describe your problem in detail...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 46,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F3966),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: () {
-                        if (subjectController.text.trim().isEmpty || descriptionController.text.trim().isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Please fill in all fields!'), backgroundColor: Colors.red),
-                          );
-                          return;
-                        }
-
-                        setState(() {
-                          _tickets.insert(0, {
-                            'id': 'TCK-${DateTime.now().millisecond}',
-                            'category': selectedCategory,
-                            'subject': subjectController.text.trim(),
-                            'description': descriptionController.text.trim(),
-                            'status': 'Pending',
-                            'date': 'Today',
-                          });
-                        });
-
-                        Navigator.pop(context);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Support ticket raised successfully!'), backgroundColor: Color(0xFF10B981)),
-                        );
-                      },
-                      child: const Text('Submit Ticket', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                ],
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Container(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 16,
               ),
-            ),
-          );
-        },
-      ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF333A44),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Row(
+                      children: [
+                        Icon(
+                          Icons.support_agent_rounded,
+                          color: Color(0xFF2DD4BF),
+                          size: 22,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Raise Employee Support Ticket',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Category',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: selectedCategory,
+                          isExpanded: true,
+                          dropdownColor: Colors.white,
+                          style: const TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontSize: 13,
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'Payroll & Salary',
+                              child: Text('Payroll & Salary Query'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'IT & Hardware',
+                              child: Text('IT & Hardware Support'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'HR & Policies',
+                              child: Text('HR & Company Policies'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Field Operations',
+                              child: Text('Field Operations & Travel'),
+                            ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null)
+                              setModalState(() => selectedCategory = val);
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildDarkInput(
+                      'Subject',
+                      subjectCtrl,
+                      'Brief issue headline...',
+                    ),
+                    const SizedBox(height: 12),
+                    _buildDarkInput(
+                      'Detailed Description',
+                      descCtrl,
+                      'Provide complete specifics to expedite resolution...',
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF3B82F6),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () async {
+                          if (subjectCtrl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Please enter ticket subject'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                            return;
+                          }
+                          final newTicket = <String, String>{
+                            'category': selectedCategory,
+                            'subject': subjectCtrl.text.trim(),
+                            'description': descCtrl.text.trim().isEmpty
+                                ? 'Ticket submitted by employee.'
+                                : descCtrl.text.trim(),
+                          };
+                          final submitted =
+                              await EmployeeDataService.raiseSupportTicket(
+                                newTicket,
+                              );
+                          if (!mounted) return;
+                          if (!submitted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  EmployeeDataService.apiErrorNotifier.value ??
+                                      'Support ticket could not be submitted.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Support ticket raised successfully! HR team notified.',
+                              ),
+                              backgroundColor: Color(0xFF10B981),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        child: const Text(
+                          'Submit Ticket',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       },
     );
   }
 
-  void _showTicketDetails(BuildContext context, Map<String, String> ticket) {
-    Color statusColor = _getStatusColor(ticket['status']!);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) {
-        return Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    ticket['id']!,
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F3966)),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      ticket['status']!,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: statusColor),
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-              const Text('Category', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(ticket['category']!, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF0F172A))),
-              const SizedBox(height: 14),
-              const Text('Subject', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(ticket['subject']!, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF0F172A))),
-              const SizedBox(height: 14),
-              const Text('Description', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(ticket['description'] ?? 'No description provided.', style: const TextStyle(fontSize: 13, color: Color(0xFF334155), height: 1.4)),
-              const SizedBox(height: 14),
-              const Text('Raised On', style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(ticket['date']!, style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A))),
-              const SizedBox(height: 24),
-              SizedBox(
-                width: double.infinity,
-                height: 44,
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Close', style: TextStyle(fontWeight: FontWeight.bold)),
-                ),
-              ),
-            ],
+  static Widget _buildDarkInput(
+    String label,
+    TextEditingController ctrl,
+    String hint, {
+    int maxLines = 1,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF64748B),
           ),
         ),
-        );
-      },
+        const SizedBox(height: 6),
+        TextField(
+          controller: ctrl,
+          maxLines: maxLines,
+          style: const TextStyle(color: Color(0xFF0F172A), fontSize: 13),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: Color(0xFF4B5563), fontSize: 12),
+            filled: true,
+            fillColor: const Color(0xFFF8FAFC),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFF3B82F6)),
+            ),
+          ),
+        ),
+      ],
     );
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status) {
-      case 'Resolved':
-        return const Color(0xFF10B981);
-      case 'In Progress':
-        return const Color(0xFF3B82F6);
-      default:
-        return const Color(0xFFF97316);
-    }
   }
 
   @override
@@ -247,108 +258,204 @@ class _ContactSupportDetailPageState extends State<ContactSupportDetailPage> {
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F3966),
-        title: const Text('Help Desk & Support', style: TextStyle(color: Colors.white, fontSize: 16)),
+        elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: Colors.white,
+            size: 18,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Your Raised Tickets',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Help Desk & Support',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
               ),
-              Text(
-                '${_tickets.length} Total',
-                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
-              ),
-            ],
+            ),
+            Text(
+              'Internal Queries & Tickets',
+              style: TextStyle(color: Color(0xFF64748B), fontSize: 11),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(
+              Icons.add_circle_outline_rounded,
+              color: Color(0xFF2DD4BF),
+              size: 22,
+            ),
+            tooltip: 'Raise Ticket',
+            onPressed: () => _openRaiseTicketModal(context),
           ),
-          const SizedBox(height: 12),
-          if (_tickets.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(32.0),
-                child: Text('No support tickets raised yet.', style: TextStyle(color: Color(0xFF94A3B8))),
-              ),
-            )
-          else
-            ..._tickets.map((ticket) {
-              Color statusColor = _getStatusColor(ticket['status']!);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _showTicketDetails(context, ticket),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                ticket['id']!,
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F3966)),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: statusColor.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  ticket['status']!,
-                                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: statusColor),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            ticket['category']!,
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            ticket['subject']!,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Color(0xFF0F172A)),
-                          ),
-                          const Divider(height: 16),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text('Raised on: ${ticket['date']}', style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8))),
-                              const Text('View details', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: const Color(0xFF0F3966),
-        icon: const Icon(Icons.add_rounded, color: Colors.white),
-        label: const Text('Raise Ticket', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        onPressed: () => _showRaiseTicketModal(context),
+        backgroundColor: const Color(0xFF3B82F6),
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text(
+          'Raise Ticket',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        onPressed: () => _openRaiseTicketModal(context),
+      ),
+      body: ValueListenableBuilder<List<Map<String, String>>>(
+        valueListenable: EmployeeDataService.ticketsNotifier,
+        builder: (context, tickets, _) {
+          if (tickets.isEmpty) {
+            return const Center(child: Text('No support tickets available.'));
+          }
+          return ListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+            itemCount: tickets.length,
+            itemBuilder: (context, idx) {
+              final t = tickets[idx];
+              final isResolved = t['status'] == 'Resolved';
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 14),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF2DD4BF)
+                                .withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            t['category'] ?? '',
+                            style: const TextStyle(
+                              color: Color(0xFF2DD4BF),
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color:
+                                (isResolved
+                                        ? const Color(0xFF10B981)
+                                        : const Color(0xFFF59E0B))
+                                    .withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            t['status'] ?? '',
+                            style: TextStyle(
+                              color: isResolved
+                                  ? const Color(0xFF10B981)
+                                  : const Color(0xFFF59E0B),
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: 'Update ticket status',
+                          onSelected: (status) async {
+                            final updated =
+                                await EmployeeDataService.updateHelpDeskStatus(
+                                  t['id'] ?? '',
+                                  status,
+                                );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  updated
+                                      ? 'Ticket status updated.'
+                                      : EmployeeDataService
+                                                .apiErrorNotifier
+                                                .value ??
+                                            'Ticket status could not be updated.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                              value: 'In Progress',
+                              child: Text('Mark in progress'),
+                            ),
+                            PopupMenuItem(
+                              value: 'Resolved',
+                              child: Text('Mark resolved'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      t['subject'] ?? '',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      t['description'] ?? '',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF64748B),
+                        height: 1.4,
+                      ),
+                    ),
+                    const Divider(color: Color(0xFFE2E8F0), height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Ticket ID: ${t['id']}',
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          t['date'] ?? '',
+                          style: const TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }

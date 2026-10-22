@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:bazaar_flow/services/api_service.dart';
-import 'package:bazaar_flow/services/user_profile_manager.dart';
+
+import 'employee_data_service.dart';
 
 class StartOfDayPage extends StatefulWidget {
   const StartOfDayPage({super.key});
@@ -13,54 +13,31 @@ class _StartOfDayPageState extends State<StartOfDayPage> {
   final TextEditingController _searchController = TextEditingController();
   String _selectedStatusFilter = 'All';
   String _selectedPriorityFilter = 'All';
-  String? _fromDate;
-  String? _toDate;
-  bool _isLoading = false;
 
-  // Initial and dynamic task/plan data list
-  List<Map<String, dynamic>> _planHistory = [
-    {
-      'id': 'SOD-001',
-      'title': 'Diwali Social Ads & Retargeting Setup',
-      'category': 'Marketing Campaigns',
-      'priority': 'High',
-      'status': 'In Progress',
-      'estimatedHours': 3.5,
-      'date': '13-09-2026',
-      'employeeName': 'Aniket Kumar Raj',
-      'employeeCode': 'NYX-2026-001',
-      'plan': 'Finalize Meta carousel copy, configure pixel retargeting funnel, and verify budget allocations for Q3 boost.',
-    },
-    {
-      'id': 'SOD-002',
-      'title': 'Client Inbound Lead Qualifications',
-      'category': 'Lead Follow-ups',
-      'priority': 'Medium',
-      'status': 'Planned',
-      'estimatedHours': 2.0,
-      'date': '13-09-2026',
-      'employeeName': 'Aniket Kumar Raj',
-      'employeeCode': 'NYX-2026-001',
-      'plan': 'Call back 12 high-intent retail distributor leads generated from Google Search ads and log notes in CRM.',
-    },
-    {
-      'id': 'SOD-003',
-      'title': 'Weekly Performance Analytics Sync',
-      'category': 'Internal Ops',
-      'priority': 'Low',
-      'status': 'Completed',
-      'estimatedHours': 1.5,
-      'date': '13-09-2026',
-      'employeeName': 'Aniket Kumar Raj',
-      'employeeCode': 'NYX-2026-001',
-      'plan': 'Compile CPA and ROAS breakdown for executive review and share slides before 4:00 PM.',
-    },
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchStartOfDayPlans();
+  Future<bool> _updatePlanStatus(
+    BuildContext context,
+    String id,
+    String status,
+  ) async {
+    final success = await EmployeeDataService.updateStartOfDayPlanStatus(
+      id,
+      status,
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            success
+                ? 'Plan status updated to $status.'
+                : EmployeeDataService.apiErrorNotifier.value ??
+                      'Plan status could not be updated.',
+          ),
+          backgroundColor: success ? const Color(0xFF10B981) : null,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+    return success;
   }
 
   @override
@@ -69,409 +46,833 @@ class _StartOfDayPageState extends State<StartOfDayPage> {
     super.dispose();
   }
 
-  void _fetchStartOfDayPlans() async {
-    setState(() => _isLoading = true);
-    try {
-      final response = await ApiService.getStartOfDay();
-      if (response != null && response['success'] == true) {
-        final dynamic rawData = response['data'] ?? response['plans'];
-        if (rawData is List && rawData.isNotEmpty) {
-          setState(() {
-            _planHistory = rawData.map<Map<String, dynamic>>((item) {
-              return {
-                'id': item['id']?.toString() ?? 'SOD-${DateTime.now().millisecondsSinceEpoch % 10000}',
-                'title': item['title'] ?? item['taskTitle'] ?? (item['plan'] != null && item['plan'].toString().length > 30 ? '${item['plan'].toString().substring(0, 30)}...' : 'Daily Work Objective'),
-                'category': item['category'] ?? 'Operations',
-                'priority': item['priority'] ?? 'Medium',
-                'status': item['status'] ?? 'Planned',
-                'estimatedHours': (item['estimatedHours'] != null) ? double.tryParse(item['estimatedHours'].toString()) ?? 2.0 : 2.0,
-                'date': item['date'] ?? '13-09-2026',
-                'employeeName': item['employeeName'] ?? UserProfileManager.employeeName,
-                'employeeCode': item['employeeCode'] ?? (UserProfileManager.currentProfile['emp_id'] ?? 'NYX-2026-001'),
-                'plan': item['plan'] ?? item['summary'] ?? '',
-              };
-            }).toList();
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('Error fetching SOD: $e');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _selectDate(BuildContext context, bool isFrom) async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime(2024),
-      lastDate: DateTime(2030),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: Color(0xFF0F3966),
-              onPrimary: Colors.white,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) {
-      String formattedDate = '${picked.day.toString().padLeft(2, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.year}';
-      setState(() {
-        if (isFrom) {
-          _fromDate = formattedDate;
-        } else {
-          _toDate = formattedDate;
-        }
-      });
-    }
-  }
-
-  // --- Modal Form to Add New Daily Task / Plan ---
-  void _showAddTaskModal(BuildContext context) {
-    final titleController = TextEditingController();
-    final planController = TextEditingController();
-    final hoursController = TextEditingController(text: '2.0');
-    String selectedCategory = 'Marketing Campaigns';
-    String selectedPriority = 'High';
-    bool isSubmitting = false;
+  void _openAddPlanModal(BuildContext context) {
+    final titleCtrl = TextEditingController();
+    final planCtrl = TextEditingController();
+    final hoursCtrl = TextEditingController(text: '2.5');
+    String category = 'Sales Presentations';
+    String priority = 'High';
+    String initialStatus = 'Planned';
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
-        builder: (modalContext, setModalState) {
-          final bottomInset = MediaQuery.of(modalContext).viewInsets.bottom;
-          final screenHeight = MediaQuery.of(modalContext).size.height;
-          final availableHeight = (screenHeight - bottomInset) * 0.88;
-
-          return Container(
-            constraints: BoxConstraints(maxHeight: availableHeight),
-            padding: EdgeInsets.only(bottom: bottomInset),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Header Bar
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Container(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                left: 20,
+                right: 20,
+                top: 16,
+              ),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.wb_sunny_rounded, color: Color(0xFF2563EB), size: 22),
-                      ),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Add Daily Plan / Task',
-                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                            ),
-                            Text(
-                              'Commit today\'s key objective & work targets',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
-                            ),
-                          ],
+                          color: const Color(0xFF333A44),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, color: Color(0xFF64748B), size: 20),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Form Fields
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    const SizedBox(height: 16),
+                    const Row(
                       children: [
-                        // Task Title
-                        const Text('Task / Activity Title *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: titleController,
-                          style: const TextStyle(fontSize: 13.5),
-                          decoration: InputDecoration(
-                            hintText: 'e.g., Launch festive promo campaign on Google Ads',
-                            hintStyle: const TextStyle(fontSize: 12.5, color: Color(0xFF94A3B8)),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF0F3966), width: 1.5)),
+                        Icon(
+                          Icons.wb_sunny_rounded,
+                          color: Color(0xFFFDE047),
+                          size: 20,
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'New Start of Day (SOD) Plan',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0F172A),
                           ),
                         ),
-                        const SizedBox(height: 16),
-
-                        // Category Dropdown & Hours
-                        Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Project / Category', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                                  const SizedBox(height: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF8FAFC),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: const Color(0xFFCBD5E1)),
-                                    ),
-                                    child: DropdownButtonHideUnderline(
-                                      child: DropdownButton<String>(
-                                        isExpanded: true,
-                                        value: selectedCategory,
-                                        items: [
-                                          'Marketing Campaigns',
-                                          'Lead Follow-ups',
-                                          'Client Engagement',
-                                          'Content Creation',
-                                          'Technical Support',
-                                          'Internal Ops',
-                                        ].map((cat) => DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 12.5)))).toList(),
-                                        onChanged: (val) {
-                                          if (val != null) {
-                                            setModalState(() => selectedCategory = val);
-                                          }
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              flex: 2,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text('Est. Hours', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                                  const SizedBox(height: 6),
-                                  TextField(
-                                    controller: hoursController,
-                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                    style: const TextStyle(fontSize: 13.5),
-                                    decoration: InputDecoration(
-                                      prefixIcon: const Icon(Icons.timer_outlined, size: 16, color: Color(0xFF64748B)),
-                                      hintText: '2.0',
-                                      filled: true,
-                                      fillColor: const Color(0xFFF8FAFC),
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF0F3966), width: 1.5)),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Priority Chips
-                        const Text('Priority Level', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            _buildPrioritySelectChip('High', selectedPriority, const Color(0xFFDC2626), () {
-                              setModalState(() => selectedPriority = 'High');
-                            }),
-                            const SizedBox(width: 8),
-                            _buildPrioritySelectChip('Medium', selectedPriority, const Color(0xFFD97706), () {
-                              setModalState(() => selectedPriority = 'Medium');
-                            }),
-                            const SizedBox(width: 8),
-                            _buildPrioritySelectChip('Low', selectedPriority, const Color(0xFF2563EB), () {
-                              setModalState(() => selectedPriority = 'Low');
-                            }),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Plan Details / Remarks
-                        const Text('Detailed Work Plan / Commitment *', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: planController,
-                          maxLines: 4,
-                          style: const TextStyle(fontSize: 13),
-                          decoration: InputDecoration(
-                            hintText: 'Describe key steps, targets, deliverables, or dependencies required to complete this task...',
-                            hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.all(12),
-                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF0F3966), width: 1.5)),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
                       ],
                     ),
-                  ),
-                ),
-
-                // Submit Button Pinned Above Inset
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton.icon(
-                      onPressed: isSubmitting
-                          ? null
-                          : () async {
-                              final title = titleController.text.trim();
-                              final details = planController.text.trim();
-                              if (title.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Please enter a task title.'), backgroundColor: Color(0xFFDC2626)),
-                                );
-                                return;
-                              }
-                              if (details.isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Please describe your work plan for today.'), backgroundColor: Color(0xFFDC2626)),
-                                );
-                                return;
-                              }
-
-                              setModalState(() => isSubmitting = true);
-
-                              final parsedHours = double.tryParse(hoursController.text.trim()) ?? 2.0;
-                              final now = DateTime.now();
-                              final dateStr = '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year}';
-
-                              // Call API
-                              try {
-                                await ApiService.createStartOfDay(plan: '$title - $details');
-                              } catch (e) {
-                                debugPrint('API createStartOfDay error: $e');
-                              }
-
-                              // Add locally
-                              final newTask = {
-                                'id': 'SOD-${DateTime.now().millisecondsSinceEpoch % 10000}',
-                                'title': title,
-                                'category': selectedCategory,
-                                'priority': selectedPriority,
-                                'status': 'Planned',
-                                'estimatedHours': parsedHours,
-                                'date': dateStr,
-                                'employeeName': UserProfileManager.employeeName,
-                                'employeeCode': UserProfileManager.currentProfile['emp_id'] ?? 'NYX-2026-001',
-                                'plan': details,
-                              };
-
-                              setState(() {
-                                _planHistory.insert(0, newTask);
-                              });
-
-                              if (modalContext.mounted) {
-                                Navigator.pop(ctx);
-                              }
-
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Row(
-                                      children: const [
-                                        Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-                                        SizedBox(width: 8),
-                                        Text('Start of Day task committed successfully!'),
-                                      ],
-                                    ),
-                                    backgroundColor: const Color(0xFF0D9488),
-                                    behavior: SnackBarBehavior.floating,
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                  ),
-                                );
-                              }
-                            },
-                      icon: isSubmitting
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : const Icon(Icons.add_task_rounded, size: 18),
-                      label: Text(
-                        isSubmitting ? 'Saving Plan...' : 'Save & Commit Daily Plan',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F3966),
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    const SizedBox(height: 16),
+                    _buildDarkInput(
+                      'Task / Objective Title',
+                      titleCtrl,
+                      'e.g. In-person client demo at Sector 62',
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Category',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B),
                       ),
                     ),
-                  ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: category,
+                          isExpanded: true,
+                          dropdownColor: Colors.white,
+                          style: const TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontSize: 13,
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'Sales Presentations',
+                              child: Text(
+                                'Sales Presentations',
+                                style: TextStyle(color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Lead Follow-ups',
+                              child: Text(
+                                'Lead Follow-ups',
+                                style: TextStyle(color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Field Visits',
+                              child: Text(
+                                'Field Visits',
+                                style: TextStyle(color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Internal Ops',
+                              child: Text(
+                                'Internal Ops',
+                                style: TextStyle(color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                          ],
+                          onChanged: (val) {
+                            if (val != null)
+                              setModalState(() => category = val);
+                          },
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Priority',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    value: priority,
+                                    isExpanded: true,
+                                    dropdownColor: Colors.white,
+                                    style: const TextStyle(
+                                      color: Color(0xFF0F172A),
+                                      fontSize: 13,
+                                    ),
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: 'High',
+                                        child: Text(
+                                          'High Priority',
+                                          style: TextStyle(
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'Medium',
+                                        child: Text(
+                                          'Medium Priority',
+                                          style: TextStyle(
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: 'Low',
+                                        child: Text(
+                                          'Low Priority',
+                                          style: TextStyle(
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    onChanged: (val) {
+                                      if (val != null)
+                                        setModalState(() => priority = val);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildDarkInput(
+                            'Est. Hours',
+                            hoursCtrl,
+                            'e.g. 3.0',
+                            keyboardType: TextInputType.number,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    // Initial Status Selection (Start now vs Planned)
+                    const Text(
+                      'Task Status',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            onTap: () =>
+                                setModalState(() => initialStatus = 'Planned'),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: initialStatus == 'Planned'
+                                    ? const Color(0xFFEAB308)
+                                          .withValues(alpha: 0.18)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: initialStatus == 'Planned'
+                                      ? const Color(0xFFEAB308)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.schedule_rounded,
+                                    size: 15,
+                                    color: initialStatus == 'Planned'
+                                        ? const Color(0xFFEAB308)
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Planned (Later)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: initialStatus == 'Planned'
+                                          ? const Color(0xFFEAB308)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: InkWell(
+                            onTap: () => setModalState(
+                              () => initialStatus = 'In Progress',
+                            ),
+                            borderRadius: BorderRadius.circular(10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              decoration: BoxDecoration(
+                                color: initialStatus == 'In Progress'
+                                    ? const Color(0xFF2DD4BF)
+                                          .withValues(alpha: 0.18)
+                                    : Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: initialStatus == 'In Progress'
+                                      ? const Color(0xFF2DD4BF)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.play_circle_rounded,
+                                    size: 15,
+                                    color: initialStatus == 'In Progress'
+                                        ? const Color(0xFF2DD4BF)
+                                        : const Color(0xFF64748B),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Start Now (In Progress)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: initialStatus == 'In Progress'
+                                          ? const Color(0xFF2DD4BF)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      initialStatus == 'In Progress'
+                          ? '• Task will stay "In Progress" until explicitly marked as Completed.'
+                          : '• Task will be added to your plan and can be started anytime.',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: initialStatus == 'In Progress'
+                            ? const Color(0xFF2DD4BF)
+                            : const Color(0xFF64748B),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildDarkInput(
+                      'Execution Plan / Action Items',
+                      planCtrl,
+                      'Key steps, expected outcomes, deliverables...',
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: initialStatus == 'In Progress'
+                              ? const Color(0xFF0284C7)
+                              : const Color(0xFFEAB308),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () async {
+                          if (titleCtrl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Please enter task title'),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                            return;
+                          }
+                          final now = DateTime.now();
+                          final timeString =
+                              '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                          final dateString =
+                              '${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}-${now.year}';
+
+                          final newPlan = {
+                            'title': titleCtrl.text.trim(),
+                            'category': category,
+                            'priority': priority,
+                            'status': initialStatus,
+                            'estimatedHours':
+                                double.tryParse(hoursCtrl.text.trim()) ?? 2.0,
+                            'date': dateString,
+                            'employeeName': EmployeeDataService.employeeName,
+                            'employeeCode': EmployeeDataService.employeeCode,
+                            'plan': planCtrl.text.trim().isEmpty
+                                ? 'Execution in progress'
+                                : planCtrl.text.trim(),
+                            if (initialStatus == 'In Progress')
+                              'startedAt': timeString,
+                          };
+                          final saved =
+                              await EmployeeDataService.addStartOfDayPlan(
+                                newPlan,
+                              );
+                          if (!mounted) return;
+                          if (!saved) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  EmployeeDataService.apiErrorNotifier.value ??
+                                      'Start of Day plan could not be saved.',
+                                ),
+                                behavior: SnackBarBehavior.floating,
+                              ),
+                            );
+                            return;
+                          }
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                initialStatus == 'In Progress'
+                                    ? 'Plan created & marked In Progress! Will remain active until completed.'
+                                    : 'Start of Day plan saved!',
+                              ),
+                              backgroundColor: initialStatus == 'In Progress'
+                                  ? const Color(0xFF0284C7)
+                                  : const Color(0xFF10B981),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        child: Text(
+                          initialStatus == 'In Progress'
+                              ? 'Publish & Start Task'
+                              : 'Publish SOD Plan',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  static Widget _buildDarkInput(
+    String label,
+    TextEditingController ctrl,
+    String hint, {
+    int maxLines = 1,
+    TextInputType? keyboardType,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF64748B),
+          ),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: ctrl,
+          maxLines: maxLines,
+          keyboardType: keyboardType,
+          style: const TextStyle(color: Colors.black, fontSize: 13),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: Color(0xFF7C8DB5), fontSize: 12),
+            filled: true,
+            fillColor: Colors.white,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 12,
             ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFF2DD4BF)),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8FAFC),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F3966),
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(
+            Icons.arrow_back_ios_new_rounded,
+            color: Colors.white,
+            size: 18,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Start of Day (SOD)',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            Text(
+              'Daily Planning & Work Tracking',
+              style: TextStyle(color: Colors.white70, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: const Color(0xFF0284C7),
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: const Text(
+          'New Plan',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        onPressed: () => _openAddPlanModal(context),
+      ),
+      body: ValueListenableBuilder<List<Map<String, dynamic>>>(
+        valueListenable: EmployeeDataService.sodPlansNotifier,
+        builder: (context, plans, _) {
+          final inProgressCount = plans
+              .where((p) => p['status'] == 'In Progress')
+              .length;
+          final completedCount = plans
+              .where((p) => p['status'] == 'Completed')
+              .length;
+          final plannedCount = plans
+              .where((p) => p['status'] == 'Planned')
+              .length;
+
+          final query = _searchController.text.trim().toLowerCase();
+          final filtered = plans.where((p) {
+            final title = (p['title'] ?? '').toString().toLowerCase();
+            final category = (p['category'] ?? '').toString().toLowerCase();
+            final matchesQuery =
+                query.isEmpty ||
+                title.contains(query) ||
+                category.contains(query);
+            final matchesStatus =
+                _selectedStatusFilter == 'All' ||
+                p['status'] == _selectedStatusFilter;
+            final matchesPriority =
+                _selectedPriorityFilter == 'All' ||
+                p['priority'] == _selectedPriorityFilter;
+            return matchesQuery && matchesStatus && matchesPriority;
+          }).toList();
+
+          return Column(
+            children: [
+              // Summary Counter Cards (In Progress, Completed, Planned)
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                color: const Color(0xFF0F3966),
+                child: Row(
+                  children: [
+                    _buildStatBox(
+                      'In Progress',
+                      inProgressCount.toString(),
+                      const Color(0xFF2DD4BF),
+                      Icons.play_arrow_rounded,
+                      () => setState(() {
+                        _selectedStatusFilter =
+                            _selectedStatusFilter == 'In Progress'
+                            ? 'All'
+                            : 'In Progress';
+                      }),
+                      _selectedStatusFilter == 'In Progress',
+                    ),
+                    const SizedBox(width: 8),
+                    _buildStatBox(
+                      'Completed',
+                      completedCount.toString(),
+                      const Color(0xFF10B981),
+                      Icons.check_circle_rounded,
+                      () => setState(() {
+                        _selectedStatusFilter =
+                            _selectedStatusFilter == 'Completed'
+                            ? 'All'
+                            : 'Completed';
+                      }),
+                      _selectedStatusFilter == 'Completed',
+                    ),
+                    const SizedBox(width: 8),
+                    _buildStatBox(
+                      'Planned',
+                      plannedCount.toString(),
+                      const Color(0xFFEAB308),
+                      Icons.schedule_rounded,
+                      () => setState(() {
+                        _selectedStatusFilter =
+                            _selectedStatusFilter == 'Planned'
+                            ? 'All'
+                            : 'Planned';
+                      }),
+                      _selectedStatusFilter == 'Planned',
+                    ),
+                  ],
+                ),
+              ),
+
+              // Search & Status Filter Chips
+              Container(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                color: Colors.white,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchController,
+                      onChanged: (_) => setState(() {}),
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 13,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'Search planned objectives...',
+                        hintStyle: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 12,
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          color: Color(0xFF64748B),
+                          size: 18,
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF0284C7),
+                            width: 1.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _buildFilterChip(
+                            'All Status',
+                            'All',
+                            _selectedStatusFilter,
+                            (v) => setState(() => _selectedStatusFilter = v),
+                          ),
+                          const SizedBox(width: 6),
+                          _buildFilterChip(
+                            'In Progress',
+                            'In Progress',
+                            _selectedStatusFilter,
+                            (v) => setState(() => _selectedStatusFilter = v),
+                          ),
+                          const SizedBox(width: 6),
+                          _buildFilterChip(
+                            'Planned',
+                            'Planned',
+                            _selectedStatusFilter,
+                            (v) => setState(() => _selectedStatusFilter = v),
+                          ),
+                          const SizedBox(width: 6),
+                          _buildFilterChip(
+                            'Completed',
+                            'Completed',
+                            _selectedStatusFilter,
+                            (v) => setState(() => _selectedStatusFilter = v),
+                          ),
+                          const SizedBox(width: 12),
+                          Container(
+                            width: 1,
+                            height: 16,
+                            color: const Color(0xFFE2E8F0),
+                          ),
+                          const SizedBox(width: 12),
+                          _buildFilterChip(
+                            'All Priority',
+                            'All',
+                            _selectedPriorityFilter,
+                            (v) => setState(() => _selectedPriorityFilter = v),
+                          ),
+                          const SizedBox(width: 6),
+                          _buildFilterChip(
+                            'High',
+                            'High',
+                            _selectedPriorityFilter,
+                            (v) => setState(() => _selectedPriorityFilter = v),
+                          ),
+                          const SizedBox(width: 6),
+                          _buildFilterChip(
+                            'Medium',
+                            'Medium',
+                            _selectedPriorityFilter,
+                            (v) => setState(() => _selectedPriorityFilter = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Plans List
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.wb_sunny_outlined,
+                              size: 48,
+                              color: const Color(0xFF64748B)
+                                  .withValues(alpha: 0.5),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'No SOD plans found',
+                              style: TextStyle(
+                                color: Color(0xFF64748B),
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                        itemCount: filtered.length,
+                        itemBuilder: (context, idx) {
+                          final item = filtered[idx];
+                          return _buildPlanCard(context, item);
+                        },
+                      ),
+              ),
+            ],
           );
         },
       ),
     );
   }
 
-  Widget _buildPrioritySelectChip(String label, String current, Color color, VoidCallback onTap) {
-    final isSelected = current == label;
+  Widget _buildStatBox(
+    String label,
+    String count,
+    Color color,
+    IconData icon,
+    VoidCallback onTap,
+    bool isSelected,
+  ) {
     return Expanded(
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? color.withValues(alpha: 0.12) : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: isSelected ? color : const Color(0xFFCBD5E1), width: isSelected ? 1.5 : 1),
+            color: isSelected ? color.withValues(alpha: 0.15) : Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: isSelected ? color : const Color(0xFFE2E8F0),
+              width: isSelected ? 1.4 : 1,
+            ),
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                  color: isSelected ? color : const Color(0xFF475569),
+              Container(
+                padding: const EdgeInsets.all(5),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 14, color: color),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      count,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: isSelected ? color : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF64748B),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -481,515 +882,152 @@ class _StartOfDayPageState extends State<StartOfDayPage> {
     );
   }
 
-  // --- Quick Status Toggle for a Task ---
-  void _toggleTaskStatus(int index) {
-    setState(() {
-      final current = _planHistory[index]['status'];
-      if (current == 'Planned') {
-        _planHistory[index]['status'] = 'In Progress';
-      } else if (current == 'In Progress') {
-        _planHistory[index]['status'] = 'Completed';
-      } else {
-        _planHistory[index]['status'] = 'Planned';
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Metrics calculation
-    final totalPlanned = _planHistory.length;
-    final inProgressCount = _planHistory.where((i) => i['status'] == 'In Progress').length;
-    final totalHours = _planHistory.fold<double>(0.0, (sum, i) => sum + (double.tryParse(i['estimatedHours'].toString()) ?? 0.0));
-
-    // Filtering
-    List<Map<String, dynamic>> filteredPlans = _planHistory.where((item) {
-      final query = _searchController.text.toLowerCase();
-      final title = (item['title'] ?? '').toString().toLowerCase();
-      final name = (item['employeeName'] ?? '').toString().toLowerCase();
-      final code = (item['employeeCode'] ?? '').toString().toLowerCase();
-      final planText = (item['plan'] ?? '').toString().toLowerCase();
-      final category = (item['category'] ?? '').toString().toLowerCase();
-
-      bool matchesSearch = query.isEmpty ||
-          title.contains(query) ||
-          name.contains(query) ||
-          code.contains(query) ||
-          planText.contains(query) ||
-          category.contains(query);
-
-      bool matchesStatus = _selectedStatusFilter == 'All' || item['status'] == _selectedStatusFilter;
-      bool matchesPriority = _selectedPriorityFilter == 'All' || item['priority'] == _selectedPriorityFilter;
-
-      return matchesSearch && matchesStatus && matchesPriority;
-    }).toList();
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F3966),
-        title: const Text('Start of Day (SOD) Planner', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 18),
-          onPressed: () => Navigator.pop(context),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: Colors.white, size: 30),
-            tooltip: 'Refresh Plans',
-            onPressed: _fetchStartOfDayPlans,
-          ),
-          // Padding(
-          //   padding: const EdgeInsets.only(right: 12),
-          //   child: TextButton.icon(
-          //     onPressed: () => _showAddTaskModal(context),
-          //     icon: const Icon(Icons.add_rounded, color: Colors.white, size: 18),
-          //     label: const Text('Add Task', style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.bold)),
-          //     style: TextButton.styleFrom(
-          //       backgroundColor: const Color(0xFF0D9488),
-          //       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          //       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          //     ),
-          //   ),
-          // ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _showAddTaskModal(context),
-        backgroundColor: const Color(0xFF0F3966),
-        icon: const Icon(Icons.add_task_rounded, color: Colors.white, size: 20),
-        label: const Text('Add Daily Plan', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-      ),
-      body: CustomScrollView(
-        slivers: [
-          // Banner & Quick Stats
-          SliverToBoxAdapter(
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(16),
-              decoration: const BoxDecoration(
-                color: Color(0xFF0F3966),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.wb_sunny_rounded, color: Color(0xFFFBBF24), size: 24),
-                      ),
-                      const SizedBox(width: 12),
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Daily Work Commitment',
-                              style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                            SizedBox(height: 2),
-                            Text(
-                              'Plan daily deliverables, allocate hours & track priorities.',
-                              style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // 3 Metric Cards
-                  Row(
-                    children: [
-                      _buildMetricCard('Total Tasks', '$totalPlanned', Icons.task_alt_rounded, const Color(0xFF3B82F6)),
-                      const SizedBox(width: 10),
-                      _buildMetricCard('In Progress', '$inProgressCount', Icons.timelapse_rounded, const Color(0xFFF59E0B)),
-                      const SizedBox(width: 10),
-                      _buildMetricCard('Target Hours', '${totalHours.toStringAsFixed(1)}h', Icons.alarm_on_rounded, const Color(0xFF10B981)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Filters and Search Row
-          SliverPadding(
-            padding: const EdgeInsets.all(16.0),
-            sliver: SliverToBoxAdapter(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 6, offset: const Offset(0, 2)),
-                  ],
-                ),
-                child: Column(
-                  children: [
-                    // Search Bar
-                    SizedBox(
-                      height: 42,
-                      child: TextField(
-                        controller: _searchController,
-                        onChanged: (_) => setState(() {}),
-                        style: const TextStyle(fontSize: 13),
-                        decoration: InputDecoration(
-                          hintText: 'Search plans, tasks, category, employee...',
-                          hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                          prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF94A3B8)),
-                          suffixIcon: _searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.clear, size: 16, color: Color(0xFF94A3B8)),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() {});
-                                  },
-                                )
-                              : null,
-                          contentPadding: EdgeInsets.zero,
-                          filled: true,
-                          fillColor: const Color(0xFFF8FAFC),
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFFCBD5E1))),
-                          focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: const BorderSide(color: Color(0xFF0F3966), width: 1.5)),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Filter Dropdowns & Date Pickers
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          // Status Filter
-                          Container(
-                            height: 36,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1)),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: _selectedStatusFilter,
-                                icon: const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
-                                items: ['All', 'Planned', 'In Progress', 'Completed'].map((s) {
-                                  return DropdownMenuItem(value: s, child: Text(s == 'All' ? 'All Status' : s, style: const TextStyle(fontSize: 12)));
-                                }).toList(),
-                                onChanged: (val) => setState(() => _selectedStatusFilter = val!),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-
-                          // Priority Filter
-                          Container(
-                            height: 36,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1)),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: _selectedPriorityFilter,
-                                icon: const Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF64748B)),
-                                items: ['All', 'High', 'Medium', 'Low'].map((p) {
-                                  return DropdownMenuItem(value: p, child: Text(p == 'All' ? 'All Priority' : p, style: const TextStyle(fontSize: 12)));
-                                }).toList(),
-                                onChanged: (val) => setState(() => _selectedPriorityFilter = val!),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-
-                          // From Date
-                          InkWell(
-                            onTap: () => _selectDate(context, true),
-                            child: Container(
-                              height: 36,
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Text(_fromDate ?? 'From Date', style: TextStyle(fontSize: 12, color: _fromDate == null ? const Color(0xFF94A3B8) : Colors.black87)),
-                                  const SizedBox(width: 6),
-                                  const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF64748B)),
-                                ],
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-
-                          // To Date
-                          InkWell(
-                            onTap: () => _selectDate(context, false),
-                            child: Container(
-                              height: 36,
-                              padding: const EdgeInsets.symmetric(horizontal: 10),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Text(_toDate ?? 'To Date', style: TextStyle(fontSize: 12, color: _toDate == null ? const Color(0xFF94A3B8) : Colors.black87)),
-                                  const SizedBox(width: 6),
-                                  const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF64748B)),
-                                ],
-                              ),
-                            ),
-                          ),
-
-                          if (_fromDate != null || _toDate != null || _selectedStatusFilter != 'All' || _selectedPriorityFilter != 'All') ...[
-                            const SizedBox(width: 8),
-                            TextButton(
-                              onPressed: () {
-                                setState(() {
-                                  _fromDate = null;
-                                  _toDate = null;
-                                  _selectedStatusFilter = 'All';
-                                  _selectedPriorityFilter = 'All';
-                                  _searchController.clear();
-                                });
-                              },
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text('Reset', style: TextStyle(color: Color(0xFFDC2626), fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // Task List Section
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            sliver: _isLoading
-                ? const SliverToBoxAdapter(
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.all(40),
-                        child: CircularProgressIndicator(color: Color(0xFF0F3966)),
-                      ),
-                    ),
-                  )
-                : filteredPlans.isEmpty
-                    ? SliverToBoxAdapter(
-                        child: Container(
-                          padding: const EdgeInsets.all(36),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Column(
-                            children: [
-                              const Icon(Icons.event_note_rounded, size: 48, color: Color(0xFF94A3B8)),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'No Start of Day Plans Found',
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Add your key targets for today to track your workflow.',
-                                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                              ),
-                              const SizedBox(height: 16),
-                              ElevatedButton.icon(
-                                onPressed: () => _showAddTaskModal(context),
-                                icon: const Icon(Icons.add_rounded, size: 16),
-                                label: const Text('Add First Task'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0F3966),
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : SliverList(
-                        delegate: SliverChildBuilderDelegate(
-                          (context, index) {
-                            final task = filteredPlans[index];
-                            final origIndex = _planHistory.indexOf(task);
-                            return _buildTaskCard(task, origIndex);
-                          },
-                          childCount: filteredPlans.length,
-                        ),
-                      ),
-          ),
-
-          const SliverToBoxAdapter(child: SizedBox(height: 80)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMetricCard(String label, String value, IconData icon, Color color) {
-    return Expanded(
+  Widget _buildFilterChip(
+    String label,
+    String value,
+    String current,
+    Function(String) onSelect,
+  ) {
+    final isSelected = current == value;
+    return InkWell(
+      onTap: () => onSelect(value),
+      borderRadius: BorderRadius.circular(6),
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+          color: isSelected
+              ? const Color(0xFF0284C7).withValues(alpha: 0.15)
+              : Colors.white,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF0284C7)
+                : const Color(0xFFE2E8F0),
+          ),
         ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, color: color, size: 16),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(value, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),
-                  Text(label, style: const TextStyle(color: Color(0xFFCBD5E1), fontSize: 10.5), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ],
-              ),
-            ),
-          ],
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            color: isSelected
+                ? const Color(0xFF0284C7)
+                : const Color(0xFF64748B),
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildTaskCard(Map<String, dynamic> task, int index) {
-    final priority = task['priority'] ?? 'Medium';
-    Color priorityColor = const Color(0xFF2563EB);
-    if (priority == 'High') priorityColor = const Color(0xFFDC2626);
-    if (priority == 'Medium') priorityColor = const Color(0xFFD97706);
+  Widget _buildPlanCard(BuildContext context, Map<String, dynamic> item) {
+    final id = (item['id'] ?? '').toString();
+    final priority = item['priority'] ?? 'Medium';
+    final status = item['status'] ?? 'Planned';
+    final hours = item['estimatedHours'] ?? 2.0;
+    final startedAt = item['startedAt'];
+    final completedAt = item['completedAt'];
 
-    final status = task['status'] ?? 'Planned';
-    Color statusColor = const Color(0xFF64748B);
-    Color statusBg = const Color(0xFFF1F5F9);
-    if (status == 'In Progress') {
-      statusColor = const Color(0xFF0D9488);
-      statusBg = const Color(0xFFCCFBF1);
-    } else if (status == 'Completed') {
-      statusColor = const Color(0xFF16A34A);
-      statusBg = const Color(0xFFDCFCE7);
+    Color priorityColor = const Color(0xFF2DD4BF);
+    if (priority == 'High') priorityColor = const Color(0xFFEF4444);
+    if (priority == 'Low') priorityColor = const Color(0xFF10B981);
+
+    Color statusColor = const Color(0xFFEAB308);
+    IconData statusIcon = Icons.schedule_rounded;
+    if (status == 'Completed') {
+      statusColor = const Color(0xFF10B981);
+      statusIcon = Icons.check_circle_rounded;
+    } else if (status == 'In Progress') {
+      statusColor = const Color(0xFF2DD4BF);
+      statusIcon = Icons.play_circle_fill_rounded;
     }
-
-    final isDone = status == 'Completed';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: isDone ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 4, offset: const Offset(0, 2)),
-        ],
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: status == 'In Progress'
+              ? const Color(0xFF2DD4BF).withValues(alpha: 0.45)
+              : status == 'Completed'
+              ? const Color(0xFF10B981).withValues(alpha: 0.3)
+              : const Color(0xFFE2E8F0),
+          width: status == 'In Progress' ? 1.4 : 1,
+        ),
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            _showTaskDetailsDialog(task);
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top Row: Category, Priority, and Status Pill
-                Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Top Row: Priority & Interactive Status Badges + Menu
+          Row(
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFF1F5F9),
+                        color: priorityColor.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        task['category'] ?? 'Operations',
-                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                        '$priority',
+                        style: TextStyle(
+                          color: priorityColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: priorityColor.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(width: 5, height: 5, decoration: BoxDecoration(color: priorityColor, shape: BoxShape.circle)),
-                          const SizedBox(width: 4),
-                          Text(
-                            priority.toUpperCase(),
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: priorityColor),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Spacer(),
                     InkWell(
-                      onTap: () => _toggleTaskStatus(index),
+                      onTap: () => _showChangeStatusSheet(
+                        context,
+                        id,
+                        status,
+                        item['title'] ?? 'Task',
+                      ),
                       borderRadius: BorderRadius.circular(6),
+                      splashColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
-                          color: statusBg,
+                          color: statusColor.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: statusColor.withValues(alpha: 0.3),
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              status == 'Completed'
-                                  ? Icons.check_circle_rounded
-                                  : (status == 'In Progress' ? Icons.timelapse_rounded : Icons.radio_button_unchecked),
-                              size: 13,
-                              color: statusColor,
-                            ),
-                            const SizedBox(width: 4),
+                            Icon(statusIcon, size: 11, color: statusColor),
+                            const SizedBox(width: 3),
                             Text(
                               status,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: statusColor),
+                              style: TextStyle(
+                                color: statusColor,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.arrow_drop_down_rounded,
+                              size: 14,
+                              color: statusColor,
                             ),
                           ],
                         ),
@@ -997,132 +1035,500 @@ class _StartOfDayPageState extends State<StartOfDayPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-
-                // Task Title
-                Text(
-                  task['title'] ?? 'Daily Plan',
-                  style: TextStyle(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.bold,
-                    color: isDone ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
-                    decoration: isDone ? TextDecoration.lineThrough : null,
-                  ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'Time Allocate: ${hours}h',
+                style: const TextStyle(
+                  color: Color(0xFF64748B),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
                 ),
-                const SizedBox(height: 6),
-
-                // Plan Description
-                Text(
-                  task['plan'] ?? '',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: isDone ? const Color(0xFF94A3B8) : const Color(0xFF475569),
-                    height: 1.35,
-                  ),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(width: 2),
+              PopupMenuButton<String>(
+                icon: const Icon(
+                  Icons.more_vert_rounded,
+                  size: 18,
+                  color: Color(0xFF64748B),
                 ),
-                const SizedBox(height: 12),
-                const Divider(height: 1, color: Color(0xFFF1F5F9)),
-                const SizedBox(height: 8),
-
-                // Footer: Hours, Date, Employee
-                Row(
-                  children: [
-                    const Icon(Icons.timer_outlined, size: 14, color: Color(0xFF64748B)),
-                    const SizedBox(width: 4),
-                    Text(
-                      '${task['estimatedHours']} hrs',
-                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
-                    ),
-                    const SizedBox(width: 12),
-                    const Icon(Icons.calendar_today_outlined, size: 13, color: Color(0xFF64748B)),
-                    const SizedBox(width: 4),
-                    Text(
-                      task['date'] ?? '',
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                    ),
-                    const Spacer(),
-                    Text(
-                      task['employeeCode'] ?? '',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xFF94A3B8)),
-                    ),
-                  ],
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                color: Colors.white,
+                elevation: 4,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: const BorderSide(color: Color(0xFFE2E8F0)),
                 ),
-              ],
+                onSelected: (val) {
+                  if (val == 'status_planned') {
+                    _updatePlanStatus(context, id, 'Planned');
+                  } else if (val == 'status_progress') {
+                    _updatePlanStatus(context, id, 'In Progress');
+                  } else if (val == 'status_complete') {
+                    _updatePlanStatus(context, id, 'Completed');
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  if (status != 'In Progress')
+                    const PopupMenuItem(
+                      value: 'status_progress',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.play_arrow_rounded,
+                            color: Color(0xFF2DD4BF),
+                            size: 16,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Mark as In Progress',
+                            style: TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (status != 'Completed')
+                    const PopupMenuItem(
+                      value: 'status_complete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.check_circle_rounded,
+                            color: Color(0xFF10B981),
+                            size: 16,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Mark as Completed',
+                            style: TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (status != 'Planned')
+                    const PopupMenuItem(
+                      value: 'status_planned',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.schedule_rounded,
+                            color: Color(0xFFEAB308),
+                            size: 16,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Reset to Planned',
+                            style: TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            item['title'] ?? '',
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0F172A),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  void _showTaskDetailsDialog(Map<String, dynamic> task) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.task_alt_rounded, color: Color(0xFF0F3966), size: 22),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                task['title'] ?? 'Task Details',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          const SizedBox(height: 6),
+          Text(
+            item['plan'] ?? '',
+            style: const TextStyle(
+              fontSize: 12,
+              color: Color(0xFF64748B),
+              height: 1.4,
+            ),
+          ),
+          // Status tracking info banner
+          if (status == 'In Progress') ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFF0284C7).withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.autorenew_rounded,
+                    size: 14,
+                    color: Color(0xFF2DD4BF),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      startedAt != null
+                          ? 'Started at $startedAt • Remains In Progress until Completed'
+                          : 'Task is In Progress • Remains active until marked Complete',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF2DD4BF),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (status == 'Completed') ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_rounded,
+                    size: 14,
+                    color: Color(0xFF10B981),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      completedAt != null
+                          ? 'Completed at $completedAt'
+                          : 'Task successfully completed',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF10B981),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: 10),
+          Row(
             children: [
-              _detailRow('Project Category', task['category'] ?? 'Operations'),
-              _detailRow('Priority', task['priority'] ?? 'Medium'),
-              _detailRow('Status', task['status'] ?? 'Planned'),
-              _detailRow('Estimated Hours', '${task['estimatedHours']} hrs'),
-              _detailRow('Planned Date', task['date'] ?? ''),
-              _detailRow('Employee', '${task['employeeName']} (${task['employeeCode']})'),
-              const SizedBox(height: 12),
-              const Text('Full Work Commitment:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
-              const SizedBox(height: 6),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: Text(
-                  task['plan'] ?? '',
-                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF1E293B), height: 1.4),
+              const Icon(
+                Icons.calendar_today_outlined,
+                size: 12,
+                color: Color(0xFF64748B),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                item['date'] ?? '',
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+              const Spacer(),
+              Text(
+                item['category'] ?? '',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF2DD4BF),
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close', style: TextStyle(color: Color(0xFF64748B))),
-          ),
+          const Divider(color: Color(0xFFE2E8F0), height: 22),
+          // Action Buttons: Start Task / Mark as Completed / In Progress
+          _buildActionButtons(context, id, status),
         ],
       ),
     );
   }
 
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  Widget _buildActionButtons(BuildContext context, String id, String status) {
+    if (status == 'Planned') {
+      return Row(
         children: [
-          Text(label, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
-          Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+          Expanded(
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0284C7),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                elevation: 0,
+              ),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: const Text(
+                'Start Work (In Progress)',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              onPressed: () => _updatePlanStatus(context, id, 'In Progress'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF10B981),
+              side: const BorderSide(color: Color(0xFF10B981)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            icon: const Icon(Icons.check_rounded, size: 16),
+            label: const Text(
+              'Complete',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+            ),
+            onPressed: () => _updatePlanStatus(context, id, 'Completed'),
+          ),
         ],
+      );
+    } else if (status == 'In Progress') {
+      return Row(
+        children: [
+          Expanded(
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                elevation: 0,
+              ),
+              icon: const Icon(Icons.check_circle_rounded, size: 18),
+              label: const Text(
+                'Mark as Completed',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+              onPressed: () => _updatePlanStatus(context, id, 'Completed'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF64748B),
+              side: const BorderSide(color: Color(0xFF333A44)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            icon: const Icon(Icons.pause_rounded, size: 16),
+            label: const Text(
+              'Pause',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+            onPressed: () => _updatePlanStatus(context, id, 'Planned'),
+          ),
+        ],
+      );
+    } else {
+      // Completed status
+      return Row(
+        children: [
+          const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.task_alt_rounded, color: Color(0xFF10B981), size: 16),
+              SizedBox(width: 6),
+              Text(
+                'Task Completed',
+                style: TextStyle(
+                  color: Color(0xFF10B981),
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+          const Spacer(),
+          TextButton.icon(
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF2DD4BF),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            icon: const Icon(Icons.restart_alt_rounded, size: 16),
+            label: const Text(
+              'Reopen (In Progress)',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+            ),
+            onPressed: () => _updatePlanStatus(context, id, 'In Progress'),
+          ),
+        ],
+      );
+    }
+  }
+
+  void _showChangeStatusSheet(
+    BuildContext context,
+    String id,
+    String currentStatus,
+    String title,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF333A44),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Update Status for:',
+              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF0F172A),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 16),
+            _buildStatusOption(
+              ctx,
+              'Planned',
+              'Task is planned / pending start',
+              Icons.schedule_rounded,
+              const Color(0xFFEAB308),
+              currentStatus == 'Planned',
+              () async {
+                if (await _updatePlanStatus(context, id, 'Planned') &&
+                    ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            _buildStatusOption(
+              ctx,
+              'In Progress',
+              'Task started & currently active (remains active until completed)',
+              Icons.play_circle_fill_rounded,
+              const Color(0xFF2DD4BF),
+              currentStatus == 'In Progress',
+              () async {
+                if (await _updatePlanStatus(context, id, 'In Progress') &&
+                    ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+            _buildStatusOption(
+              ctx,
+              'Completed',
+              'Task is finished and completed',
+              Icons.check_circle_rounded,
+              const Color(0xFF10B981),
+              currentStatus == 'Completed',
+              () async {
+                if (await _updatePlanStatus(context, id, 'Completed') &&
+                    ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusOption(
+    BuildContext ctx,
+    String statusTitle,
+    String subtitle,
+    IconData icon,
+    Color color,
+    bool isSelected,
+    VoidCallback onTap,
+  ) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? color.withValues(alpha: 0.15)
+              : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isSelected ? color : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    statusTitle,
+                    style: TextStyle(
+                      color: isSelected ? color : const Color(0xFF0F172A),
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      color: Color(0xFF64748B),
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isSelected) Icon(Icons.check_rounded, color: color, size: 18),
+          ],
+        ),
       ),
     );
   }
