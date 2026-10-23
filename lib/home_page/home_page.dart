@@ -26,6 +26,8 @@ import 'employee_profile/payroll_page.dart';
 import 'attendance_service.dart';
 import 'notification_service.dart';
 import '../services/api_service.dart';
+import 'leads/utils/lead_feature_flags.dart';
+import 'leads/screens/leads_home_screen.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -1004,6 +1006,22 @@ class _HomePageState extends State<HomePage> {
                         );
                       },
                     ),
+                    if (LeadFeatureFlags.showAdvancedLeads) ...[
+                      const Divider(color: Color(0xFF1E4B7A), height: 20),
+                      _drawerItem(
+                        Icons.view_kanban_rounded,
+                        'Advanced Leads & Pipeline',
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const LeadsHomeScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),
