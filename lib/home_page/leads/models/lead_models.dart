@@ -270,3 +270,19 @@ class Visit {
     this.status = VisitStatus.planned,
   });
 }
+
+class AutomationRule {
+  final String id;
+  final String triggerSource; // 'Meta', 'IndiaMART', 'JustDial', 'Any'
+  final String condition;
+  final String action;
+  bool isEnabled;
+
+  AutomationRule({
+    required this.id,
+    required this.triggerSource,
+    required this.condition,
+    required this.action,
+    this.isEnabled = true,
+  });
+}

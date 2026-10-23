@@ -153,6 +153,64 @@ class LeadState extends ChangeNotifier {
 
   List<String> get assigneeOptions => _teamMembers.map((m) => m.id).toList();
 
+  // Step 8 In-memory settings for Auto-Assign & Automation
+  String assignMode = 'Round robin';
+  final Map<String, bool> memberReceivesLeads = {
+    'team_1': true,
+    'team_2': true,
+    'team_3': true,
+    'team_4': true,
+  };
+  final Map<String, List<String>> memberCities = {
+    'team_1': ['Bangalore', 'Mumbai'],
+    'team_2': ['Delhi', 'Noida'],
+    'team_3': ['Chennai', 'Hyderabad'],
+    'team_4': ['Pune', 'Ahmedabad'],
+  };
+
+  final List<AutomationRule> automationRules = [
+    AutomationRule(
+      id: 'ar_1',
+      triggerSource: 'Meta',
+      condition: 'City: Bangalore',
+      action: 'Assign to Rahul Varma',
+      isEnabled: true,
+    ),
+    AutomationRule(
+      id: 'ar_2',
+      triggerSource: 'IndiaMART',
+      condition: 'Source: IndiaMART',
+      action: 'Send WhatsApp Welcome',
+      isEnabled: false,
+    ),
+  ];
+
+  void setAssignMode(String mode) {
+    assignMode = mode;
+    notifyListeners();
+  }
+
+  void setMemberReceivesLeads(String memberId, bool val) {
+    memberReceivesLeads[memberId] = val;
+    notifyListeners();
+  }
+
+  void updateMemberCities(String memberId, List<String> cities) {
+    memberCities[memberId] = cities;
+    notifyListeners();
+  }
+
+  void addAutomationRule(AutomationRule rule) {
+    automationRules.add(rule);
+    notifyListeners();
+  }
+
+  void toggleAutomationRule(String id) {
+    final rule = automationRules.firstWhere((r) => r.id == id);
+    rule.isEnabled = !rule.isEnabled;
+    notifyListeners();
+  }
+
   // Step 6A Dashboard Computed Getters
   int get totalLeads => _leads.length;
 

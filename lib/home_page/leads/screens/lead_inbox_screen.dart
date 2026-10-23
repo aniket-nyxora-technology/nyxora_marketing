@@ -20,6 +20,10 @@ import 'sales_leaderboard_screen.dart';
 import 'broadcast_messenger_screen.dart';
 import 'dormant_leads_screen.dart';
 import 'visit_planner_screen.dart';
+import 'reports_screen.dart';
+import 'weekly_summary_screen.dart';
+import 'auto_assign_rules_screen.dart';
+import 'automation_rules_screen.dart';
 
 class LeadInboxScreen extends StatefulWidget {
   const LeadInboxScreen({super.key});
@@ -195,6 +199,26 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
                       context,
                       MaterialPageRoute(builder: (context) => VisitPlannerScreen(leadState: _leadState)),
                     );
+                  } else if (value == 'reports') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => ReportsScreen(leadState: _leadState)),
+                    );
+                  } else if (value == 'weekly') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => WeeklySummaryScreen(leadState: _leadState)),
+                    );
+                  } else if (value == 'autoassign') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => AutoAssignRulesScreen(leadState: _leadState)),
+                    );
+                  } else if (value == 'automation') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => AutomationRulesScreen(leadState: _leadState)),
+                    );
                   } else if (value == 'simulate') {
                     _leadState.simulateIncomingLead();
                   }
@@ -208,6 +232,10 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
                   const PopupMenuItem(value: 'broadcast', child: Text('Broadcast')),
                   const PopupMenuItem(value: 'dormant', child: Text('Dormant leads')),
                   const PopupMenuItem(value: 'visits', child: Text('Visit planner')),
+                  const PopupMenuItem(value: 'reports', child: Text('Reports')),
+                  const PopupMenuItem(value: 'weekly', child: Text('Weekly summary')),
+                  const PopupMenuItem(value: 'autoassign', child: Text('Auto-assign rules')),
+                  const PopupMenuItem(value: 'automation', child: Text('Automation rules')),
                   if (kDebugMode)
                     const PopupMenuItem(
                       value: 'simulate',
