@@ -2,7 +2,7 @@ import 'dart:async';
 import '../models/lead_models.dart';
 import 'lead_repository.dart';
 
-class MockLeadRepository implements LeadRepository, NotificationRepository, AnalyticsRepository, TeamRepository {
+class MockLeadRepository implements LeadRepository, NotificationRepository, AnalyticsRepository, TeamRepository, VisitRepository {
   final List<Lead> _leads = List.generate(45, (index) {
     final sources = [LeadSource.meta, LeadSource.indiamart, LeadSource.justdial, LeadSource.website, LeadSource.manual];
     final statuses = [LeadStatus.New, LeadStatus.Contacted, LeadStatus.Qualified, LeadStatus.Proposal, LeadStatus.Won, LeadStatus.Lost];
@@ -23,10 +23,14 @@ class MockLeadRepository implements LeadRepository, NotificationRepository, Anal
     ];
 
     final source = sources[index % sources.length];
-    final status = statuses[index % statuses.length];
+    // Ensure at least 8 leads are dormant (15+ days old, status New/Contacted)
+    final status = (index < 8) ? (index.isEven ? LeadStatus.New : LeadStatus.Contacted) : statuses[index % statuses.length];
     final campaign = campaigns[index % campaigns.length];
     final name = '${names[index % names.length]} ${index + 1}';
-    final createdAt = DateTime.now().subtract(Duration(days: index % 30, hours: (index * 4) % 24));
+    final createdAt = (index < 8)
+        ? DateTime.now().subtract(Duration(days: 16 + index))
+        : DateTime.now().subtract(Duration(days: index % 30, hours: (index * 4) % 24));
+    final lastActivityAt = (index < 8) ? createdAt : createdAt.add(const Duration(hours: 2));
     final dealValue = (index % 5 != 0) ? 25000.0 + ((index * 37500) % 475000) : null;
     final phone = (index == 1) ? '+91 98765 43210' : ((index == 2) ? '+91 98765 43210' : '+91 9${(800000000 + index * 123456) % 999999999}');
     final assignedTo = 'team_${(index % 4) + 1}';
@@ -46,7 +50,7 @@ class MockLeadRepository implements LeadRepository, NotificationRepository, Anal
       score: 60 + (index * 7) % 39,
       assignedTo: assignedTo,
       createdAt: createdAt,
-      lastActivityAt: createdAt.add(const Duration(hours: 2)),
+      lastActivityAt: lastActivityAt,
       isRead: index % 3 != 0,
       dealValue: dealValue,
       notes: [
@@ -69,6 +73,33 @@ class MockLeadRepository implements LeadRepository, NotificationRepository, Anal
           : [],
     );
   });
+
+  final List<MessageTemplate> _templates = [
+    const MessageTemplate(
+      id: 'tpl_1',
+      title: 'Welcome',
+      body: 'Hi {name}, thank you for your enquiry with Nyxora Marketing. We are excited to help you scale your business!',
+      channel: 'WhatsApp',
+    ),
+    const MessageTemplate(
+      id: 'tpl_2',
+      title: 'Follow-up reminder',
+      body: 'Hi {name}, checking in on your software evaluation. Are you available for a quick demo call today?',
+      channel: 'WhatsApp',
+    ),
+    const MessageTemplate(
+      id: 'tpl_3',
+      title: 'Festive offer',
+      body: 'Special festive discount of 20% on all enterprise plans for {name} and team. Claim today!',
+      channel: 'SMS',
+    ),
+    const MessageTemplate(
+      id: 'tpl_4',
+      title: 'Brochure',
+      body: 'Hi {name}, here is our latest product catalog and pricing sheet: https://nyxora.in/catalog.pdf',
+      channel: 'WhatsApp',
+    ),
+  ];
 
   final List<AppNotificationItem> _notifications = [
     AppNotificationItem(
@@ -251,6 +282,12 @@ class MockLeadRepository implements LeadRepository, NotificationRepository, Anal
   }
 
   @override
+  Future<List<MessageTemplate>> getMessageTemplates() async {
+    await Future.delayed(const Duration(milliseconds: 150));
+    return List.from(_templates);
+  }
+
+  @override
   Future<List<AppNotificationItem>> getNotifications() async {
     await Future.delayed(const Duration(milliseconds: 200));
     return List.from(_notifications);
@@ -422,6 +459,37 @@ class MockLeadRepository implements LeadRepository, NotificationRepository, Anal
         name: 'Pooja Sharma',
         role: 'Senior Account Manager',
         email: 'pooja.sharma@nyxora.in',
+      ),
+    ];
+  }
+
+  @override
+  Future<List<Visit>> getTodaysVisits() async {
+    await Future.delayed(const Duration(milliseconds: 200));
+    return [
+      Visit(
+        id: 'v_1',
+        clientName: 'Apex Textiles Ltd',
+        area: 'Surat Industrial Zone',
+        address: 'Plot 42, GIDC Phase 2, Surat, Gujarat',
+        time: '10:30 AM',
+        status: VisitStatus.planned,
+      ),
+      Visit(
+        id: 'v_2',
+        clientName: 'Metro Logistics Hub',
+        area: 'Okhla Phase 1',
+        address: 'B-12, Okhla Industrial Area, New Delhi',
+        time: '01:00 PM',
+        status: VisitStatus.planned,
+      ),
+      Visit(
+        id: 'v_3',
+        clientName: 'Silicon Tech Park',
+        area: 'Whitefield',
+        address: 'EPIP Zone, Whitefield, Bengaluru, Karnataka',
+        time: '04:00 PM',
+        status: VisitStatus.planned,
       ),
     ];
   }

@@ -11,6 +11,7 @@ abstract class LeadRepository {
   Future<void> updateFollowUp(String leadId, FollowUp updated);
   Future<void> assignLead(String leadId, String? teamMemberId);
   Future<void> mergeLeads(String keepId, String removeId);
+  Future<List<MessageTemplate>> getMessageTemplates();
   Stream<Lead> get incomingLeadStream;
   void simulateIncomingLead();
 }
@@ -28,4 +29,8 @@ abstract class AnalyticsRepository {
 
 abstract class TeamRepository {
   Future<List<TeamMember>> getTeamMembers();
+}
+
+abstract class VisitRepository {
+  Future<List<Visit>> getTodaysVisits();
 }

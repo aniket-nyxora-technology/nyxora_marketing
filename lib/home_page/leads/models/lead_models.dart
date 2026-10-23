@@ -236,3 +236,37 @@ class TeamStats {
     required this.weeklyWon,
   });
 }
+
+class MessageTemplate {
+  final String id;
+  final String title;
+  final String body;
+  final String channel; // 'WhatsApp' or 'SMS'
+
+  const MessageTemplate({
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.channel,
+  });
+}
+
+enum VisitStatus { planned, done, skipped }
+
+class Visit {
+  final String id;
+  final String clientName;
+  final String area;
+  final String address;
+  final String time;
+  VisitStatus status;
+
+  Visit({
+    required this.id,
+    required this.clientName,
+    required this.area,
+    required this.address,
+    required this.time,
+    this.status = VisitStatus.planned,
+  });
+}

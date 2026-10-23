@@ -17,6 +17,9 @@ import 'lead_dashboard_screen.dart';
 import 'roas_cpl_screen.dart';
 import 'conversion_funnel_screen.dart';
 import 'sales_leaderboard_screen.dart';
+import 'broadcast_messenger_screen.dart';
+import 'dormant_leads_screen.dart';
+import 'visit_planner_screen.dart';
 
 class LeadInboxScreen extends StatefulWidget {
   const LeadInboxScreen({super.key});
@@ -39,6 +42,7 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
       notificationRepository: mockRepo,
       analyticsRepository: mockRepo,
       teamRepository: mockRepo,
+      visitRepository: mockRepo,
     );
 
     _scrollController.addListener(() {
@@ -176,6 +180,21 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
                       context,
                       MaterialPageRoute(builder: (context) => SalesLeaderboardScreen(leadState: _leadState)),
                     );
+                  } else if (value == 'broadcast') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => BroadcastMessengerScreen(leadState: _leadState)),
+                    );
+                  } else if (value == 'dormant') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => DormantLeadsScreen(leadState: _leadState)),
+                    );
+                  } else if (value == 'visits') {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => VisitPlannerScreen(leadState: _leadState)),
+                    );
                   } else if (value == 'simulate') {
                     _leadState.simulateIncomingLead();
                   }
@@ -186,6 +205,9 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
                   const PopupMenuItem(value: 'roascpl', child: Text('ROAS & CPL')),
                   const PopupMenuItem(value: 'funnel', child: Text('Conversion funnel')),
                   const PopupMenuItem(value: 'leaderboard', child: Text('Leaderboard')),
+                  const PopupMenuItem(value: 'broadcast', child: Text('Broadcast')),
+                  const PopupMenuItem(value: 'dormant', child: Text('Dormant leads')),
+                  const PopupMenuItem(value: 'visits', child: Text('Visit planner')),
                   if (kDebugMode)
                     const PopupMenuItem(
                       value: 'simulate',

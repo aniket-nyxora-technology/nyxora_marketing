@@ -11,6 +11,7 @@ class LeadState extends ChangeNotifier {
   final NotificationRepository _notificationRepository;
   final AnalyticsRepository _analyticsRepository;
   final TeamRepository _teamRepository;
+  final VisitRepository _visitRepository;
 
   StreamSubscription<Lead>? _leadSubscription;
   Function(Lead)? onNewLeadArrived;
@@ -20,10 +21,12 @@ class LeadState extends ChangeNotifier {
     required NotificationRepository notificationRepository,
     required AnalyticsRepository analyticsRepository,
     required TeamRepository teamRepository,
+    required VisitRepository visitRepository,
   })  : _leadRepository = leadRepository,
         _notificationRepository = notificationRepository,
         _analyticsRepository = analyticsRepository,
-        _teamRepository = teamRepository {
+        _teamRepository = teamRepository,
+        _visitRepository = visitRepository {
     _initStream();
     loadData();
   }
@@ -105,6 +108,15 @@ class LeadState extends ChangeNotifier {
       if (lead.status != LeadStatus.New && lead.status != LeadStatus.Contacted) return false;
       final lastAction = lead.lastActivityAt ?? lead.createdAt;
       return now.difference(lastAction) >= untouchedThreshold;
+    }).toList();
+  }
+
+  List<Lead> get dormantLeads {
+    final now = DateTime.now();
+    return _leads.where((lead) {
+      if (lead.status == LeadStatus.Won || lead.status == LeadStatus.Lost) return false;
+      final lastAction = lead.lastActivityAt ?? lead.createdAt;
+      return now.difference(lastAction).inDays >= 14;
     }).toList();
   }
 
@@ -234,6 +246,15 @@ class LeadState extends ChangeNotifier {
     });
 
     return list;
+  }
+
+  // Step 7 Methods
+  Future<List<MessageTemplate>> getMessageTemplates() {
+    return _leadRepository.getMessageTemplates();
+  }
+
+  Future<List<Visit>> getTodaysVisits() {
+    return _visitRepository.getTodaysVisits();
   }
 
   // Duplicate detection & merging
