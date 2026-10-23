@@ -9,21 +9,10 @@ import '../widgets/lead_filter_sheet.dart';
 import '../widgets/lead_widgets.dart';
 import 'follow_ups_screen.dart';
 import 'lead_detail_screen.dart';
-import 'lead_sources_screen.dart';
 import 'notification_center_screen.dart';
 import '../widgets/lead_action_sheets.dart';
 import 'pipeline_screen.dart';
-import 'lead_dashboard_screen.dart';
-import 'roas_cpl_screen.dart';
-import 'conversion_funnel_screen.dart';
-import 'sales_leaderboard_screen.dart';
-import 'broadcast_messenger_screen.dart';
-import 'dormant_leads_screen.dart';
-import 'visit_planner_screen.dart';
-import 'reports_screen.dart';
-import 'weekly_summary_screen.dart';
-import 'auto_assign_rules_screen.dart';
-import 'automation_rules_screen.dart';
+import 'lead_tools_screen.dart';
 
 class LeadInboxScreen extends StatefulWidget {
   const LeadInboxScreen({super.key});
@@ -159,83 +148,17 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
               PopupMenuButton<String>(
                 tooltip: 'More',
                 onSelected: (value) {
-                  if (value == 'sources') {
+                  if (value == 'tools') {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (context) => const LeadSourcesScreen()),
-                    );
-                  } else if (value == 'dashboard') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => LeadDashboardScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'roascpl') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => RoasCplScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'funnel') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => ConversionFunnelScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'leaderboard') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => SalesLeaderboardScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'broadcast') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => BroadcastMessengerScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'dormant') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => DormantLeadsScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'visits') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => VisitPlannerScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'reports') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => ReportsScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'weekly') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => WeeklySummaryScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'autoassign') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => AutoAssignRulesScreen(leadState: _leadState)),
-                    );
-                  } else if (value == 'automation') {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (context) => AutomationRulesScreen(leadState: _leadState)),
+                      MaterialPageRoute(builder: (context) => LeadToolsScreen(leadState: _leadState)),
                     );
                   } else if (value == 'simulate') {
                     _leadState.simulateIncomingLead();
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<String>>[
-                  const PopupMenuItem(value: 'sources', child: Text('Lead Sources Hub')),
-                  const PopupMenuItem(value: 'dashboard', child: Text('Dashboard')),
-                  const PopupMenuItem(value: 'roascpl', child: Text('ROAS & CPL')),
-                  const PopupMenuItem(value: 'funnel', child: Text('Conversion funnel')),
-                  const PopupMenuItem(value: 'leaderboard', child: Text('Leaderboard')),
-                  const PopupMenuItem(value: 'broadcast', child: Text('Broadcast')),
-                  const PopupMenuItem(value: 'dormant', child: Text('Dormant leads')),
-                  const PopupMenuItem(value: 'visits', child: Text('Visit planner')),
-                  const PopupMenuItem(value: 'reports', child: Text('Reports')),
-                  const PopupMenuItem(value: 'weekly', child: Text('Weekly summary')),
-                  const PopupMenuItem(value: 'autoassign', child: Text('Auto-assign rules')),
-                  const PopupMenuItem(value: 'automation', child: Text('Automation rules')),
+                  const PopupMenuItem(value: 'tools', child: Text('Tools & Analytics')),
                   if (kDebugMode)
                     const PopupMenuItem(
                       value: 'simulate',
