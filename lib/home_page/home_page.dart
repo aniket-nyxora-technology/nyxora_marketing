@@ -21,8 +21,6 @@ import 'three_line_drawer/lead_capture.dart';
 import 'three_line_drawer/capture_form_builder.dart';
 import 'three_line_drawer/landing_pages.dart';
 import 'three_line_drawer/log_out_view.dart';
-import 'employee_profile/attendance_detail_page.dart';
-import 'employee_profile/payroll_page.dart';
 import 'attendance_service.dart';
 import 'notification_service.dart';
 import '../services/api_service.dart';
@@ -41,6 +39,8 @@ class _HomePageState extends State<HomePage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final NotificationService _notificationService = NotificationService();
   bool _showUnreadNotificationsOnly = false;
+
+  bool get _isLeadsTab => LeadFeatureFlags.showAdvancedLeads && _currentBottomNavIndex == 2;
 
   @override
   void initState() {
@@ -553,19 +553,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // String get _dayWishEmoji {
-  //   final hour = DateTime.now().hour;
-  //   if (hour >= 5 && hour < 12) {
-  //     return '☀️';
-  //   } else if (hour >= 12 && hour < 17) {
-  //     return '🌤️';
-  //   } else if (hour >= 17 && hour < 21) {
-  //     return '🌆';
-  //   } else {
-  //     return '🌙';
-  //   }
-  // }
-
   void _openNotificationsModal() {
     _refreshNotifications();
     showModalBottomSheet(
@@ -585,173 +572,175 @@ class _HomePageState extends State<HomePage> {
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: AppBar(
-        backgroundColor: navBarBgColor,
-        elevation: 1,
-        centerTitle: false,
-        leading: IconButton(
-          icon: const Icon(Icons.menu_rounded, color: Colors.white, size: 28),
-          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-        ),
-        title: ValueListenableBuilder<Map<String, dynamic>>(
-          valueListenable: UserProfileManager.profileNotifier,
-          builder: (context, profile, _) {
-            final employeeName = profile['name']?.toString().trim();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      _dayWish,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFFBDD2ED),
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  employeeName == null || employeeName.isEmpty
-                      ? 'Employee'
-                      : employeeName,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
-                    letterSpacing: 0.2,
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-        actions: [
-          AnimatedBuilder(
-            animation: _notificationService,
-            builder: (context, _) => InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: _openNotificationsModal,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(7),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.notifications_outlined,
-                      size: 20,
-                      color: Colors.white,
-                    ),
-                  ),
-                  if (_notificationService.unreadCount > 0)
-                    Positioned(
-                      top: -2,
-                      right: -3,
-                      child: Container(
-                        constraints: const BoxConstraints(minWidth: 16),
-                        height: 16,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEF4444),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: navBarBgColor, width: 1.5),
-                        ),
-                        child: Text(
-                          _notificationService.unreadCount > 99
-                              ? '99+'
-                              : '${_notificationService.unreadCount}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 9,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+      appBar: _isLeadsTab
+          ? null
+          : AppBar(
+              backgroundColor: navBarBgColor,
+              elevation: 1,
+              centerTitle: false,
+              leading: IconButton(
+                icon: const Icon(Icons.menu_rounded, color: Colors.white, size: 28),
+                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Padding(
-            padding: const EdgeInsets.only(right: 16.0),
-            child: ValueListenableBuilder<Map<String, dynamic>>(
-              valueListenable: UserProfileManager.profileNotifier,
-              builder: (context, profile, _) {
-                final avatarUrl = UserProfileManager.resolveAvatarUrl(
-                  profile['avatar_url'],
-                );
-                return InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ProfilePage(),
-                      ),
-                    );
-                  },
-                  child: Stack(
-                    alignment: Alignment.bottomRight,
+              title: ValueListenableBuilder<Map<String, dynamic>>(
+                valueListenable: UserProfileManager.profileNotifier,
+                builder: (context, profile, _) {
+                  final employeeName = profile['name']?.toString().trim();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: activeTealColor, width: 2),
-                        ),
-                        child: CircleAvatar(
-                          radius: 17,
-                          child: avatarUrl == null
-                              ? const Icon(
-                                  Icons.person_outline_rounded,
-                                  color: Colors.white,
-                                  size: 18,
-                                )
-                              : Image.network(
-                                  avatarUrl,
-                                  width: 30,
-                                  height: 30,
-                                  fit: BoxFit.cover,
-                                  frameBuilder: (context, child, frame, sync) =>
-                                      ClipOval(child: child),
-                                  errorBuilder: (_, _, _) => const Icon(
-                                    Icons.person_outline_rounded,
-                                    color: Colors.white,
-                                    size: 18,
-                                  ),
-                                ),
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _dayWish,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Color(0xFFBDD2ED),
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
                       ),
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF10B981),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: navBarBgColor, width: 1.5),
+                      const SizedBox(height: 2),
+                      Text(
+                        employeeName == null || employeeName.isEmpty
+                            ? 'Employee'
+                            : employeeName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                          letterSpacing: 0.2,
                         ),
                       ),
                     ],
+                  );
+                },
+              ),
+              actions: [
+                AnimatedBuilder(
+                  animation: _notificationService,
+                  builder: (context, _) => InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: _openNotificationsModal,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.notifications_outlined,
+                            size: 20,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (_notificationService.unreadCount > 0)
+                          Positioned(
+                            top: -2,
+                            right: -3,
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 16),
+                              height: 16,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEF4444),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: navBarBgColor, width: 1.5),
+                              ),
+                              child: Text(
+                                _notificationService.unreadCount > 99
+                                    ? '99+'
+                                    : '${_notificationService.unreadCount}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                );
-              },
+                ),
+                const SizedBox(width: 10),
+                Padding(
+                  padding: const EdgeInsets.only(right: 16.0),
+                  child: ValueListenableBuilder<Map<String, dynamic>>(
+                    valueListenable: UserProfileManager.profileNotifier,
+                    builder: (context, profile, _) {
+                      final avatarUrl = UserProfileManager.resolveAvatarUrl(
+                        profile['avatar_url'],
+                      );
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const ProfilePage(),
+                            ),
+                          );
+                        },
+                        child: Stack(
+                          alignment: Alignment.bottomRight,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(color: activeTealColor, width: 2),
+                              ),
+                              child: CircleAvatar(
+                                radius: 17,
+                                child: avatarUrl == null
+                                    ? const Icon(
+                                        Icons.person_outline_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      )
+                                    : Image.network(
+                                        avatarUrl,
+                                        width: 30,
+                                        height: 30,
+                                        fit: BoxFit.cover,
+                                        frameBuilder: (context, child, frame, sync) =>
+                                            ClipOval(child: child),
+                                        errorBuilder: (_, _, _) => const Icon(
+                                          Icons.person_outline_rounded,
+                                          color: Colors.white,
+                                          size: 18,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: navBarBgColor, width: 1.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
       drawer: Drawer(
         backgroundColor: navBarBgColor,
         child: SafeArea(
@@ -884,6 +873,29 @@ class _HomePageState extends State<HomePage> {
                       },
                     ),
                     const Divider(color: Color(0xFF1E4B7A), height: 20),
+                    if (LeadFeatureFlags.showAdvancedLeads) ...[
+                      _drawerItem(
+                        Icons.link_rounded,
+                        'UTM',
+                        onTap: () {
+                          Navigator.pop(context);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => Scaffold(
+                                appBar: AppBar(
+                                  title: const Text('UTM'),
+                                  backgroundColor: navBarBgColor,
+                                  foregroundColor: Colors.white,
+                                ),
+                                body: const UTMView(),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      const Divider(color: Color(0xFF1E4B7A), height: 20),
+                    ],
                     _drawerItem(
                       Icons.adjust_rounded,
                       'Lead Sources',
@@ -964,64 +976,6 @@ class _HomePageState extends State<HomePage> {
                         );
                       },
                     ),
-                    const Divider(color: Color(0xFF1E4B7A), height: 20),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
-                      ),
-                      child: Text(
-                        'LOGISTICS & HR OPS',
-                        style: TextStyle(
-                          color: Color(0xFF8BA6C8),
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ),
-                    _drawerItem(
-                      Icons.how_to_reg_rounded,
-                      'Attendance Oversight',
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const AttendanceDetailPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    _drawerItem(
-                      Icons.payments_outlined,
-                      'Payroll Command Center',
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => const PayrollPage(),
-                          ),
-                        );
-                      },
-                    ),
-                    if (LeadFeatureFlags.showAdvancedLeads) ...[
-                      const Divider(color: Color(0xFF1E4B7A), height: 20),
-                      _drawerItem(
-                        Icons.view_kanban_rounded,
-                        'Advanced Leads & Pipeline',
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => const LeadsHomeScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -1056,12 +1010,16 @@ class _HomePageState extends State<HomePage> {
       ),
       body: IndexedStack(
         index: _currentBottomNavIndex,
-        children: const [
-          DashboardView(),
-          AnalyticsView(),
-          UTMView(),
-          AccountView(),
-          CampaignView(),
+        children: [
+          const DashboardView(),
+          const AnalyticsView(),
+          LeadFeatureFlags.showAdvancedLeads
+              ? LeadsHomeScreen(
+                  onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+                )
+              : const UTMView(),
+          const AccountView(),
+          const CampaignView(),
         ],
       ),
       bottomNavigationBar: Container(
@@ -1082,33 +1040,41 @@ class _HomePageState extends State<HomePage> {
           backgroundColor: navBarBgColor,
           selectedItemColor: activeTealColor,
           unselectedItemColor: inactiveIconColor,
-          selectedFontSize: 11,
-          unselectedFontSize: 11,
+          selectedFontSize: 9,
+          unselectedFontSize: 9,
           selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold),
           unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.normal),
           elevation: 0,
-          items: const [
-            BottomNavigationBarItem(
+          items: [
+            const BottomNavigationBarItem(
               icon: Icon(Icons.dashboard_outlined),
               activeIcon: Icon(Icons.dashboard_rounded),
               label: 'Dashboard',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.analytics_outlined),
               activeIcon: Icon(Icons.analytics_rounded),
               label: 'Analytics',
             ),
             BottomNavigationBarItem(
-              icon: Icon(Icons.link_rounded),
-              activeIcon: Icon(Icons.link_rounded),
-              label: 'UTM',
+              icon: Icon(
+                LeadFeatureFlags.showAdvancedLeads
+                    ? Icons.view_kanban_outlined
+                    : Icons.link_rounded,
+              ),
+              activeIcon: Icon(
+                LeadFeatureFlags.showAdvancedLeads
+                    ? Icons.view_kanban_rounded
+                    : Icons.link_rounded,
+              ),
+              label: LeadFeatureFlags.showAdvancedLeads ? 'Leads & Pipeline' : 'UTM',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.account_balance_wallet_outlined),
               activeIcon: Icon(Icons.account_balance_wallet_rounded),
               label: 'Accounts',
             ),
-            BottomNavigationBarItem(
+            const BottomNavigationBarItem(
               icon: Icon(Icons.campaign_outlined),
               activeIcon: Icon(Icons.campaign_rounded),
               label: 'Campaign',

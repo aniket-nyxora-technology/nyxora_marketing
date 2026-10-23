@@ -15,7 +15,9 @@ import 'pipeline_screen.dart';
 import 'lead_tools_screen.dart';
 
 class LeadInboxScreen extends StatefulWidget {
-  const LeadInboxScreen({super.key});
+  final VoidCallback? onOpenDrawer;
+
+  const LeadInboxScreen({super.key, this.onOpenDrawer});
 
   @override
   State<LeadInboxScreen> createState() => _LeadInboxScreenState();
@@ -100,6 +102,13 @@ class _LeadInboxScreenState extends State<LeadInboxScreen> {
             title: const Text('Leads Inbox'),
             backgroundColor: scheme.primary,
             foregroundColor: scheme.onPrimary,
+            leading: widget.onOpenDrawer != null
+                ? IconButton(
+                    icon: const Icon(Icons.menu_rounded),
+                    tooltip: 'Menu',
+                    onPressed: widget.onOpenDrawer,
+                  )
+                : null,
             actions: [
               IconButton(
                 tooltip: 'Notifications',
